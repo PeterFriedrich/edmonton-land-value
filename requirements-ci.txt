@@ -2,3 +2,5 @@
 # need; pin exact versions and bump in lockstep with requirements.txt.
 pytest==9.0.3
 copier==9.18.2
+certifi==2026.11.20
+pyarrow==26.0.1

@@ -17,12 +17,13 @@ while the guard stays green.
 
 ## Sources
 
-Nothing is downloaded yet (2026-11-14). The entries below come from Socrata metadata and API queries made while scoping. Fill in **Retrieved** when the first downloader runs. Background: `docs/SCOPE_research.md` §3.
+`src/download_assessments.py` downloaded `qi6a-xuwt` and `q7d6-ambg` on 2026-11-29 into `data/raw/` (gitignored, 175 MB): one parquet file per year plus `current_roll.parquet`, with `manifest.json` (rows, server count, publisher stamp, fetch time, fields, sha256 per file). Every value is stored as the text the API returned, plus Socrata's `:id`. The other entries come from Socrata metadata and API queries made while scoping. Background: `docs/SCOPE_research.md` §3.
 
 ### Property Assessment Data (Historical)
 - **Publisher / URL:** City of Edmonton, https://data.edmonton.ca/d/qi6a-xuwt
 - **Dataset id:** `qi6a-xuwt`
-- **Retrieved:** not yet. **Publisher last-updated:** 2026-01-12 (catalogue stamp)
+- **Retrieved:** 2026-11-29, every year 2012–2025, each matching its server count (5,501,958 rows in all; the year counts sum to the dataset count, and no row has a null year). **Publisher last-updated:** `Last-Modified: Mon, 12 Jan 2026 15:09:57 GMT` on every page of every year.
+- **API types** (`X-SODA2-Types`): `assessment_year`, `latitude`, `longitude`, `year_built`, `lot_size` and `assessed_value` are `number`; `point_location` is `point`; the rest are `text`. JSON sends numbers as strings, and `point_location` as a GeoJSON object (stored as JSON text).
 - **Rows / columns:** 2012–2025, 337,298 (2012) to 431,706 (2025) rows per year (a `group by assessment_year` query, 2026-11-14). 21 fields: `account_number, assessment_year, suite, house_number, street_name, legal_description, latitude, longitude, point_location, neighbourhood_name, year_built, garage, zoning, lot_size, assessed_value, mill_class_1..3, tax_class_pct_1..3`
 - **CRS (if spatial):** WGS84 lat/lon points (one point per account)
 - **Quirks:**
@@ -38,9 +39,13 @@ Nothing is downloaded yet (2026-11-14). The entries below come from Socrata meta
     - `legal_description` has at least two shapes: `Plan: … Block: … Lot: …` for a lot and `Plan: … Unit: …` for a condo unit.
     - `zoning` is never null. `year_built` is null on about 20,000 rows a year. `tax_class_pct_1..3` are text.
     - What the full profile must measure is in `docs/SPEC_panel_profile.md`.
+  - **Coordinates were regenerated in 2024** (measured 2026-11-29 on the downloaded files):
+    - 2012–2023: `latitude` has at most 5 decimals (about 1 m), and 97.8–99.9% of rows have exactly 5 or fewer. Rows with no coordinates: 326–381 a year in 2012–2015, rising to 9,472 in 2023.
+    - 2024, 2025 and the current roll: full float precision (up to 15 decimals), and no row lacks coordinates.
+    - The same account can move: the first row of 2023 is at 53.43517, and in 2024 it is at 53.43600571 (about 90 m north). How often and how far is the profile's job (`docs/SPEC_panel_profile.md`), and it sets the linker's position tolerance.
 
 ### Property Assessment Data (Current Calendar Year)
-- **Dataset id:** `q7d6-ambg`. 439,825 rows on 2026-11-14. Has `ward` and `tax_class`. No `year_built`, `zoning` or `lot_size`: those are in `dkk9-cj3x`. Account numbers can differ from `qi6a-xuwt` for the same parcel (reported by `edmonton-tax-viz`).
+- **Dataset id:** `q7d6-ambg`. 439,825 rows on 2026-11-14; **retrieved 2026-11-29 with 439,806 rows**, publisher `Last-Modified: Mon, 23 Nov 2026 09:51:47 GMT`. Fields: `account_number, suite, house_number, street_name, neighbourhood_id, neighbourhood, ward, assessed_value, tax_class, garage, mill_class_1..3, tax_class_pct_1..3, latitude, longitude, point_location`. No `assessment_year` field. Has `ward` and `tax_class`. No `year_built`, `zoning` or `lot_size`: those are in `dkk9-cj3x`. Account numbers can differ from `qi6a-xuwt` for the same parcel (reported by `edmonton-tax-viz`).
 
 ### Property Information (Current Calendar Year)
 - **Dataset id:** `dkk9-cj3x`. Fields include `zoning, lot_size, total_gross_area, year_built, neighbourhood_id, ward`, lat/lon. Current year only. This is the only open floor-area source, needed for a residual land estimate.
