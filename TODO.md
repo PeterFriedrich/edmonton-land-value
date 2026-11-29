@@ -8,6 +8,14 @@ group them; closed items are moved to `docs/TODO_archive.md` by the tool, which
 leaves a one-line stub under `## Done`. An open item can be stale — reproduce the
 symptom and re-measure the stated cause before acting on it.
 
+**By-hand actions** only the owner can do (a command a session's permissions
+block, a settings change) go under `### Waiting on the owner`, the last group in
+`## Open work`, one line each, so they can be collated across repos with
+`grep -n '^- \[ \] \*\*Owner runs:'` (anchored, so this example doesn't match):
+``- [ ] **Owner runs:** `<command or action>` — why · confirm: `<check>` · urgency · since YYYY-MM-DD``
+The SessionStart hook lists the open ones; run each `confirm:` check and tick
+the lines that pass.
+
 ## Open work
 
 ### v1: the Metro Line study (in order)
@@ -26,6 +34,8 @@ symptom and re-measure the stated cause before acting on it.
 - [ ] **Land layer.** Estimated land value per m².
 - [ ] **Downtown study.** Downtown as one unit (synthetic control).
 - [ ] **Zoning 2024 change and reversal.** Gated on the land layer and a usable post-2024 roll; the reversal half on the 2028 roll. Check the Edmonton and Calgary repeal dates against primary sources first.
+
+### Waiting on the owner
 
 ## Done
 
