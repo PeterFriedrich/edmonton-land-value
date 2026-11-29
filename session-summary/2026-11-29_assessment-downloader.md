@@ -67,3 +67,78 @@ PR #10 is merged (merge `b6a79e2`), and its last commit `4c49a5f` is confirmed o
 - Tests: `.venv/bin/python -m pytest tests -q` (145 passed, 1 skipped). Guards: `for c in scripts/check_*.py; do .venv/bin/python "$c"; done` (the doc-citation guard prints 33 warnings and exits 0).
 - Re-download: `.venv/bin/python -m src.download_assessments` (all years plus the current roll, about 40 min), or `--years 2012 2013 --no-current`. Pass `allowed_domains: ["data.edmonton.ca"]` under the sandbox.
 - Read parquet with `.venv/bin/python` (pyarrow is installed; pandas is not).
+
+---
+
+# 2026-11-29: template update and events table handoff (S6)
+
+## 0. Session Metadata
+- **Model:** Opus 5.5 (`claude-opus-5-5`); no model switch during the session.
+- **Effort:** `high` (checked with `echo "$CLAUDE_EFFORT"`).
+- **Date / session #:** 2026-11-29, S6, written after S5 above in the same file.
+
+## 1. Goal
+- **Project:** estimate how much city investments and major events contributed to Edmonton assessed values, and show it on an interactive map.
+- **This session:** the owner asked for "whichever one is easiest" from S5's next steps. It did two of them: the pending template update, then `data/events.csv`.
+
+## 2. Current State
+### ✅ Completed
+- **PR #12, template update `49c205b..74ac13c`: merged.** Its commit `329fac9` is confirmed on `origin/master` with `git merge-base --is-ancestor`.
+  - **Ported by hand**, because `copier update` can't run under the sandbox (see §3).
+  - **Six files were byte-identical to the template base**, so each took the new version whole: `.gitignore`, `scripts/check_decisions_log.py` (`rglob` finds nested tests), `scripts/check_fit_table.py`, `scripts/handoff_gap.py` (SessionStart lists open `Owner runs:` lines), `tests/test_check_decisions_log.py` and `tests/test_handoff_gap.py`.
+  - **`docs/CHANGE_PIPELINE.md` was merged with `git merge-file`.** The fit table came back as one conflict block. All 30 local answers were kept, and the Merging row was renamed to the template's new step.
+  - **`TODO.md`** gained the `Owner runs:` format paragraph and an empty `### Waiting on the owner` group.
+  - **`.copier-answers.yml`:** `_commit: 74ac13c`, set by hand.
+  - **Break-on-purpose:** putting `glob` back for `rglob` turned the nested-test test red.
+- **PR #13, events table: OPEN, waiting on the owner** (it changes `src/` and synced files).
+  - **Branch and commit:** `feat/events-table`, commit `c1c3d70`.
+  - **`data/events.csv`:** 31 rows (Metro Line 14, Valley Line SE 13, City Centre Airport 4).
+  - **`src/events.py`:** `window`, `first_affected_roll`, `first_fully_affected_roll`, `window_share`, `rolls` and `load_events`. Run it with `python -m src.events`, which checks the file and prints JSON lines.
+  - **`tests/test_events.py`:** 38 tests.
+  - **Docs changed:** `docs/SPEC_event_study.md` §3, where the typed timing table became a pointer to the file; `docs/SPEC_events_table.md`, its status line and the new kind; `data/DATA.md`, an events section and a minutes quirk; `CLAUDE.md`; and `TODO.md`, where the events item is closed and archived and a new item, "Find the event dates and sources still missing", is open.
+  - **Every computed first-affected roll matches the spec's §4 column.** The only ambiguous row is `metro_row_preparation` (2011–2013).
+  - **Each guard was broken on purpose:** 10 mutations, and every one turned a test red. A bad row in the committed file also fails.
+  - **Roles:** `event` rows are `metro_open_restricted`, `vlse_groundbreaking` and `vlse_opening`. Airport rows and the Metro service history are `confound`. Most pre-event funding and planning rows are `anticipation`.
+  - **Kinds:** one was added, `construction_milestone` (tunnel breakthrough; spring-2014 construction complete). Spring 2014 is stored as 2014-03-01..05-31.
+- **Tests on `feat/events-table`:** 193 passed, 1 skipped. Every `scripts/check_*.py` exits 0.
+
+### ⚠️ In Progress
+- PR #13 is waiting for the owner's merge. After it merges, confirm `c1c3d70` (or the squash commit) is on `origin/master`.
+
+### ❌ Blocking Issues
+- None. `docs/BRIEF.md` has never been generated, so `scripts/make_brief.py --check` reports it missing. That was true before this session and is not a blocker; flagged in PR #13.
+
+## 3. Technical Learnings
+- **`copier update` doesn't work under the sandbox:**
+  - `~/.cache/copier` is read-only. `XDG_CACHE_HOME=$TMPDIR/...` gets past that.
+  - The sandbox's untracked placeholder files (`.bashrc`, `.gitconfig`, `.mcp.json`, `.claude/agents`, and so on) make copier say "Destination repository is dirty".
+  - The owner denied running it in a scratch clone.
+  - **Workaround:** fetch each file at the old and new template commits from `raw.githubusercontent.com` with `curl` and `allowed_domains`. Copy the new version where the local file `cmp`s equal to the old one, and use `git merge-file local old new` otherwise.
+  - Saved to auto-memory as `sandbox-copier-update`.
+- **`gh pr create --body "…"` with backticks fails with "gh auth login".** Backticks are command substitution, which keeps the call sandboxed. Use `--body-file`, with the file in `/tmp/claude-1000/` (`$TMPDIR`).
+- **Council minutes `7zht-i9ve`:**
+  - It has a `motion_id` field. `?motion_id=<id>` fetches one motion's full `motion_description`.
+  - **A multi-day meeting is dated to its first day.** All 248 rows of the 2011 budget meeting (meeting 648, held 2011-11-25..12-13) carry 2011-11-25. So `vlse_land_purchase` is stored as the range 2011-11-25..2011-12-13, which gives the 2013 roll either way.
+  - Recorded in `data/DATA.md`.
+- **Rows re-read on 2026-11-29:** the 11 council-minutes rows (`read_on` 2026-11-29), each against its motion id. Every date and claim matched spec §4. The other rows keep `read_on` 2026-11-16.
+- **No URL was ever recorded** for the three Government of Canada releases (2012-11-16, March 2013, 2016-04-22) or for the CTV report (2014-03-11). Their `source` says so.
+
+## 4. Next Steps (prioritized)
+1. **After the owner merges #13: press Sync in the claude.ai Project**, with these paths:
+   - `data/DATA.md`
+   - `docs/SPEC_event_study.md`
+   - `docs/SPEC_events_table.md`
+2. **Confirm #13 landed:** `git fetch origin`, then `git merge-base --is-ancestor <landed sha> origin/master`.
+3. **Coding session: run the profile**, following `docs/SPEC_panel_profile.md`, on `data/raw/`. Include the 2023→2024 coordinate regeneration (S5 §3).
+4. **Build neighbourhood-to-market-area membership** from `2026_RES_Improved.pdf`. The same-market-area rule is blocked on it.
+5. **Find the missing event dates and sources** (the open `TODO.md` item, including the 4 unrecorded URLs). Edit rows in `data/events.csv`, then run `python -m src.events`.
+6. **Planning, after the profile report exists:** the linker plan (`docs/SPEC_panel_profile.md` §6).
+7. **Ask the owner** the three open choices in `docs/SPEC_map_display.md` §8 when the map build is planned.
+8. **Optional:** generate `docs/BRIEF.md` (`python scripts/make_brief.py --write`) if the owner wants the claude.ai brief. It has never existed here.
+
+## 5. Restoration Procedure
+- `cd ~/edmonton-land-value`, then run `gh issue list --state open` as a bare call. It showed no open issues on 2026-11-29.
+- Branch with `git switch -c <name> --no-track origin/master`. Push with a bare `git push -u origin <name>`. Use `gh pr create --body-file <file>`.
+- Tests: `.venv/bin/python -m pytest tests -q`. That gives 193 passed, 1 skipped once #13 is merged, and 155 passed, 1 skipped on master before it. Guards: `for c in scripts/check_*.py; do .venv/bin/python "$c"; done`.
+- Events: `.venv/bin/python -m src.events` (exits 1 and lists the problems on a bad row).
+- Council minutes lookups: `curl` `https://data.edmonton.ca/resource/7zht-i9ve.json?...` with `allowed_domains: ["data.edmonton.ca"]`.
