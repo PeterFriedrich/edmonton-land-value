@@ -57,10 +57,16 @@ while the guard stays green.
 - **Dataset ids:** stations `fhxi-cnhe`, routes `rpjw-4jft`, network `p4jk-ys2y`, tracks `8r95-rjy4`. Geometry only, with no opening dates. Dates go in the hand-kept events table (`docs/SPEC_events_table.md`).
 - **`fhxi-cnhe` is platform-level and has no NAIT entry** (measured 2026-11-14): 54 rows, two per station for most, 28 distinct names. The Metro Line's NAIT terminus is absent under any name, so its position must come from the track geometry or a hand-kept point. First treated-account counts by line are in `docs/SPEC_event_study.md` §4.
 
+### Events table (hand-kept, committed)
+- **File:** `data/events.csv`, 31 rows (Metro Line 14, Valley Line SE 13, City Centre Airport 4), written 2026-11-29 from `docs/SPEC_events_table.md` §4. Columns and allowed values are in that spec's §3. The only change from the spec is one added `kind`, `construction_milestone` (the tunnel breakthrough and construction complete).
+- **Rolls are never stored.** `src/events.py` derives them from `date_earliest`/`date_latest`; `.venv/bin/python -m src.events` checks the file and prints each row's rolls. Any study reads its event date through `load_events()`, which refuses the whole file on any guard failure.
+- **`read_on`:** 2026-11-16 for rows read in S4. The 11 council-minutes rows were re-read on 2026-11-29 against `7zht-i9ve`, and their `source` now names the item title and motion id. Every date matched.
+- **No URL was recorded** for the three Government of Canada releases or the CTV report; their `source` says so.
+
 ### Council and committee minutes
 - **Dataset id:** `7zht-i9ve` (Council and Committee Meetings: Meeting Details, Agenda Items, and Motions, multiple terms). 75,969 rows, meetings from 2011-06-01 to 2025-09-19 across four council terms (a `group by council_term` query, 2026-11-16). Fields include `meeting_date, meeting_type, item_title, motion_description, motion_status`. The 2025–2029 term is a separate dataset series (`usf6-2n86` motions, `abcm-eai5` votes).
 - **Use:** the primary record for the date of anything council voted on. Full-text search works with `$q`; combine it with a `meeting_date` range.
-- **Quirks:** one motion often appears two or three times (as moved, as amended, as the final "Action:" text), so de-duplicate before counting. `motion_status` is empty on items with no vote. Text has typos and stray encoding (`Â`). Nothing before June 2011.
+- **Quirks:** one motion often appears two or three times (as moved, as amended, as the final "Action:" text), so de-duplicate before counting. `motion_status` is empty on items with no vote. A meeting held over several days is dated to its first day: all 248 rows of the 2011 budget meeting (meeting 648, held 2011-11-25 to 2011-12-13) carry `meeting_date` 2011-11-25, including a motion that cites a 2011-12-06 presentation (measured 2026-11-29). So a date read from a budget meeting is a range, not a day. Text has typos and stray encoding (`Â`). Nothing before June 2011.
 - Found with the `edmonton-open-data-landscape` catalogue search (`python -m src.search "…"` in that repo, its `.venv`). The same search found no dataset of LRT opening or construction dates and no assessment market-area or study-area boundaries.
 
 ### City project pages (documents, not data)

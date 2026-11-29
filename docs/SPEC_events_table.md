@@ -1,6 +1,6 @@
 # SPEC: the events table
 
-Written 2026-11-16 (S4). **Status: approved by the owner on 2026-11-16** (the file layout and the three choices in §7; rows in `docs/DECISIONS.md`). No file or code exists yet; §8 is the work a coding session does next.
+Written 2026-11-16 (S4). **Status: approved by the owner on 2026-11-16** (the file layout and the three choices in §7; rows in `docs/DECISIONS.md`). **Built 2026-11-29 (S6):** `data/events.csv` (the §4 rows), `src/events.py` (the §2 rule and the §3 guards) and `tests/test_events.py`. The file, not §4, is now the source for any date; §4 stays as the record of what was found and why.
 
 **Read this before** coding an event date anywhere, quoting when an event "started", or changing the timing table in `docs/SPEC_event_study.md` §3.
 
@@ -34,7 +34,7 @@ Assessment year Y values the market at 1 July of Y−1, from sales in the five y
 |---|---|
 | `event_id` | Short stable name, e.g. `metro_open_restricted`. |
 | `subject` | `metro_line`, `valley_line_se`, `city_centre_airport`. One line or site per value. |
-| `kind` | `plan_approval`, `funding`, `procurement`, `construction_start`, `opening`, `service_change`, `closure`, `regulation`. |
+| `kind` | `plan_approval`, `funding`, `procurement`, `construction_start`, `construction_milestone` (added 2026-11-29 for the tunnel breakthrough and construction complete), `opening`, `service_change`, `closure`, `regulation`. |
 | `role` | How a study uses the row: `event` (a study's time zero), `anticipation` (news that could move prices before the event), `confound` (something else happening nearby), `context`. |
 | `date_earliest`, `date_latest` | The same day when the date is exact. |
 | `what` | One sentence, in the source's own terms. |

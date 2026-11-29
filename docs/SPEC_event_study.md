@@ -24,16 +24,11 @@ For each line, each property group and each distance ring: the change in log ass
 
 Assessment year Y values the market at 1 July of Y−1 (`docs/SCOPE_research.md` §4.2). An event affects the first roll whose valuation date falls after it.
 
-| Event | Date | First affected roll | Status |
-|---|---|---|---|
-| Metro Line, original opening target | April 2014 | (expectations, 2014 roll onward) | *[reported]*, two news reports; the City's page says "spring 2014" |
-| City Centre Airport closes | 2013-11-30 | 2015 | *[measured]* 2026-11-16: council motion of 2013-09-18 setting the date |
-| Airport Protection Overlay removed (Bylaw 16859) | 2014-06-24 | 2015 | *[measured]* 2026-11-16: council minutes |
-| Valley Line SE funding complete (Alberta commits up to $600 million) | 2014-03-11 | 2015 | *[reported]*, news published that day; the provincial release was not found |
-| Metro Line opens, interim service limited to 25 km/h between MacEwan and NAIT | 2015-09-06 | **2017** | *[measured]* 2026-11-16: the City's Metro Line page |
-| Metro Line runs at designed speed through intersections (restrictions return November 2017) | 2017-02-19 | 2018 | *[measured]* 2026-11-16: the City's Metro Line page |
-| Valley Line SE groundbreaking | 2016-04-22 | **2017** | *[measured]* 2026-11-16: Government of Canada release of that date |
-| Valley Line SE opens | 2023-11-04 | 2025 (inside the incomplete 2024–25 years) | *[measured]* 2026-11-16: the City's Valley Line Southeast page |
+**Every date, its source and its roll live in `data/events.csv`** (`docs/SPEC_events_table.md`). The rolls are computed by `src/events.py`, never typed, and `.venv/bin/python -m src.events` prints them. The rows this section relies on, by `event_id`:
+
+- **Study events:** `metro_open_restricted`, `vlse_groundbreaking`, `vlse_opening` (its first roll falls inside the incomplete 2024–25 years).
+- **Anticipation:** `metro_greentrip_grant`, `metro_row_preparation`, `metro_construction_complete` (the spring 2014 target), `vlse_land_purchase`, `vlse_alberta_commitment` (secondary source; the provincial release was not found).
+- **Confounds:** `airport_closes`, `airport_overlay_removed`, and the Metro Line service history `metro_restrictions_lifted` through `metro_signalling_replacement`.
 
 Consequences:
 
