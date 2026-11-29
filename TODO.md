@@ -11,7 +11,6 @@ symptom and re-measure the stated cause before acting on it.
 ## Open work
 
 ### v1: the Metro Line study (in order)
-- [ ] **Assessment downloader, `src/download_assessments.py`** (plan approved 2026-11-14, see `docs/DECISIONS.md`). Pages `qi6a-xuwt` one assessment year at a time into `data/raw/` as one parquet file per year, plus the current roll `q7d6-ambg`. Fails if a year's row count differs from the server's count. Writes a manifest (dataset, year, rows, server count, fetch time). Keeps 2024–25, flagged incomplete. Use certifi's CA bundle; run `df -h /` first. Done when: all years are on disk, the count guard has been broken on purpose and gone red, and `data/DATA.md` records what was found.
 - [ ] **Build neighbourhood-to-market-area membership** (nine assessment market areas plus the River Valley submarket). The boundaries are map images in the appendix of `2026_RES_Improved.pdf`; no open dataset was found. Needed for the same-market-area comparison rule in `docs/SPEC_event_study.md` §5. Also look again for the 2012–2022 methodology guides, which §3A could not find. Done when: a hand-kept table with its source page exists, or the owner drops the rule.
 - [ ] **Profile the raw panel**, following `docs/SPEC_panel_profile.md` (blocks A–K, the two rules, the self-tests). A coding task; the spec says what to measure and what the report looks like. Done when: the report exists, its self-tests pass, and new facts are in `data/DATA.md`.
 - [ ] **Write the linker plan** from the profile report, deciding the items in `docs/SPEC_panel_profile.md` §6 (link-key order, position tolerance, splits and rebuilds, property-group rule, fixed position, current-roll join, 2024–25). Done when: the owner has approved or changed the plan.
@@ -31,6 +30,8 @@ symptom and re-measure the stated cause before acting on it.
 ## Done
 
 Closed items moved out of `## Open work` live in **`docs/TODO_archive.md`** — one line each below, reasoning there.
+
+- [x] **Assessment downloader, `src/download_assessments.py`** — CLOSED 2026-11-29 · `docs/TODO_archive.md`
 
 - [x] **Foundational planning.** · `docs/TODO_archive.md`
 - [x] **Answer the `docs/CHANGE_PIPELINE.md` "This project's fit" table.** · `docs/TODO_archive.md`
