@@ -65,8 +65,13 @@ WORKING_RADIUS_M = 25
 RECENTROID_SHARE = 0.5
 # Spec block F: parking and storage units.
 ACCESSORY_MAX_VALUE = 50_000
-# Candidate threshold for a bare-land condo unit with a house-sized lot.
+# A bare-land condo unit is a house (spec block F): a `Unit` account alone at its
+# point with a lot this size or larger. Unit accounts share a point with other
+# units (D4), so this finds almost none; F5 counts it and the report flags it, rather than
+# making it a group that would hold one account.
 HOUSE_LOT_MIN_M2 = 200
+# At or below this many accounts in every year, the bare-land rule has found nothing.
+BARELAND_FEW = 5
 LOG_TAIL = 0.5
 EXAMPLES_PER_CLASS = 20
 
@@ -165,9 +170,6 @@ def property_group():
             .when(~res).then(pl.col("mill_class_1"))
             .when(unit & (pl.col("n_assessed_value") < ACCESSORY_MAX_VALUE))
             .then(pl.lit("res_condo_accessory"))
-            .when(unit & (pl.col("accounts_at_coord") == 1)
-                  & (pl.col("n_lot_size") >= HOUSE_LOT_MIN_M2))
-            .then(pl.lit("res_bareland_condo"))
             .when(unit).then(pl.lit("res_condo_unit"))
             .when(pl.col("legal_kind").is_in(["none", "other"])).then(pl.lit("res_unclassified"))
             .when(pl.col("suite").is_not_null()).then(pl.lit("res_lot_with_suite"))
@@ -557,6 +559,11 @@ def block_c(rep, turn):
                                pl.col("shift_m").round(1), "group", "group_t"))
 
     c1 = pl.DataFrame(shift)
+    if not c1["recentroiding"].any():
+        top = c1.sort("moved_share", descending=True).row(0, named=True)
+        rep.notes.append(f"C1: no pair reaches the re-centroiding share ({RECENTROID_SHARE:.0%}, the spec's "
+                         f"'most accounts moved'); the largest is {top['pair']} at {top['moved_share']:.1%}, "
+                         "so every pair is reported as single moves.")
     rep.table("C1", "How far do continuing accounts' coordinates move?", "consecutive years, accounts with "
               f"coordinates in both; 'moved' is over {MOVED_M:g} m (2012–2023 rounding is about 1 m); a pair "
               f"with at least {RECENTROID_SHARE:.0%} moved is a re-centroiding", c1)
@@ -660,7 +667,7 @@ def mutual_nearest(cands, r):
 
 
 def tolerance_rows(cands, truth, label, points, view, truth_key):
-    """Score position-only matching against the legal-or-address one-to-one cases.
+    """Score position-only matching against one truth set of one-to-one links.
 
     ``points`` maps account -> accounts at its coordinate (absent: no coordinates).
     The ``unshared`` view keeps only accounts alone at their point, on both sides
@@ -764,7 +771,8 @@ def block_d(rep, turn):
               .with_columns(recall=(pl.col("true") / pl.col("truth_links")).round(4),
                             precision_confirmed=(pl.col("true") / (pl.col("true") + pl.col("wrong"))).round(4))
               .sort("truth", "points", "radius_m"))
-    rep.table("D3", "The position tolerance: position-only matching against legal-or-address one-to-one links",
+    rep.table("D3", "The position tolerance: position-only matching against one-to-one links by identical "
+              "legal description, and by legal description or address",
               "consecutive years; markdown pools the pairs with no incomplete year. 'wrong' links an account "
               "whose confirmed partner is another; 'unconfirmed' links two accounts neither key confirms; "
               "'unshared' keeps only accounts alone at their point. Truth 'legal' is one-to-one cases with an "
@@ -935,9 +943,8 @@ def block_f(rep, frames):
     rep.table("F2", "Accounts per candidate group", "every year; sums to rows", f2, total=int(f2["len"].sum()),
               md=f2.pivot(on="year", index="group", values="len").fill_null(0).sort("group"),
               note=(f"Candidate rule: a residential `Unit` account under ${ACCESSORY_MAX_VALUE:,} is an "
-                    f"accessory unit; a `Unit` account alone at its coordinate with a lot of "
-                    f"{HOUSE_LOT_MIN_M2} m² or more is a bare-land condo; other `Unit` accounts are condo "
-                    "units. A lot-type account with a suite is its own class, one with no year built is a "
+                    "accessory unit; other `Unit` accounts are condo units (F5 tests whether a bare-land "
+                    "condo can be told apart). A lot-type account with a suite is its own class, one with no year built is a "
                     "vacant candidate, and the rest are house-like. Legal kind none or other is unclassified."))
     f3 = pl.concat(plan_b)
     rep.table("F3", "Units per condo plan", "every year, residential `Unit` accounts; markdown shows plans",
@@ -945,8 +952,14 @@ def block_f(rep, frames):
     f4 = pl.concat(coord_b)
     rep.table("F4", "Units per coordinate", "every year, residential `Unit` accounts with coordinates; "
               "markdown shows points", f4, md=f4.pivot(on="year", index="b", values="points").fill_null(0).sort("b"))
-    rep.table("F5", "Unit accounts: value, accessory units, own coordinates and lots", "every year",
-              pl.DataFrame(units))
+    f5 = pl.DataFrame(units)
+    rep.table("F5", "Unit accounts: value, accessory units, own coordinates and lots", "every year", f5)
+    bare = f5[f"own_coordinate_lot_{HOUSE_LOT_MIN_M2}m2_plus"]
+    if int(bare.max()) <= BARELAND_FEW:
+        rep.notes.append(f"F5: the bare-land condo rule (a `Unit` account alone at its point with a lot of "
+                         f"{HOUSE_LOT_MIN_M2} m² or more) finds at most {int(bare.max())} account(s) in any "
+                         f"year ({int(bare.sum())} in all). Unit accounts share a point with other units (D4), so position "
+                         "cannot find a bare-land condo; it needs another signal, and is not a group here.")
     f6 = pl.concat(zoning)
     rep.table("F6", "Top zoning codes per candidate group", "every year, top 5 per group; markdown shows 2023",
               f6, md=f6.filter(pl.col("year") == 2023).sort("group", "len", descending=[False, True]))

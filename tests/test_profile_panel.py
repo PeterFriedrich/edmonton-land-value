@@ -114,7 +114,8 @@ def test_property_group_one_case_per_class():
         acct("nocls", 2015, mill_class_1=None, lat=53.61),
     ]
     got = dict(typed(rows).select("account_number", "group").iter_rows())
-    assert got == {"acc": "res_condo_accessory", "bare": "res_bareland_condo",
+    # A bare-land candidate is not a group: it stays a condo unit, and F5 counts it.
+    assert got == {"acc": "res_condo_accessory", "bare": "res_condo_unit",
                    "condo1": "res_condo_unit", "condo2": "res_condo_unit", "smalllot": "res_condo_unit",
                    "unclass": "res_unclassified", "other": "res_unclassified",
                    "suite": "res_lot_with_suite", "vacant": "res_vacant_candidate",
@@ -386,3 +387,37 @@ def test_main_exits_1_and_logs_json_on_a_bad_manifest(tmp_path, caplog):
     (raw / "manifest.json").write_text(json.dumps({"slices": slices}))
     assert pp.main(["--raw-dir", str(raw), "--out-dir", str(tmp_path / "out")]) == 1
     assert any('"event": "failed"' in r.getMessage() for r in caplog.records)
+
+
+# --- findings the report records ------------------------------------------------
+
+def _turn(frames):
+    return {(a, b): pp.turnover(frames[a], frames[b]) for a, b in pp.pairs(sorted(frames))}
+
+
+@pytest.mark.parametrize("moved,flagged", [(1, False), (2, True)])
+def test_c1_records_when_no_pair_reaches_the_recentroiding_share(moved, flagged):
+    # Three accounts with coordinates; `moved` of them move 30 m (1/3, then 2/3).
+    frames = {2015: typed([acct(str(i), 2015, lat=53.5 + i * 0.01) for i in range(3)]),
+              2016: typed([acct(str(i), 2016, lat=53.5 + i * 0.01 + (3 * D10 if i < moved else 0))
+                           for i in range(3)])}
+    rep = pp.Report()
+    pp.block_c(rep, _turn(frames))
+    assert rep.csvs["C1"]["recentroiding"].to_list() == [flagged]
+    notes = [n for n in rep.notes if n.startswith("C1:")]
+    assert bool(notes) is not flagged
+    if notes:
+        assert "2015→2016 at 33.3%" in notes[0]
+
+
+@pytest.mark.parametrize("alone,flagged", [(1, True), (pp.BARELAND_FEW + 1, False)])
+def test_f5_records_when_the_bareland_rule_finds_almost_nothing(alone, flagged):
+    unit = "Plan: 0222 Unit: {}"
+    rows = [acct(f"u{i}", 2015, legal_description=unit.format(i), lat=53.5 + i * 0.01)
+            for i in range(alone)]
+    rows += [acct(f"s{i}", 2015, legal_description=unit.format(100 + i), lat=53.4) for i in range(3)]
+    rep = pp.Report()
+    pp.block_f(rep, {2015: typed(rows)})
+    assert rep.csvs["F5"]["own_coordinate_lot_200m2_plus"].to_list() == [alone]
+    assert "res_bareland_condo" not in rep.csvs["F2"]["group"].to_list()
+    assert any(n.startswith("F5:") for n in rep.notes) is flagged
