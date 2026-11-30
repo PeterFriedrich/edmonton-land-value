@@ -126,3 +126,66 @@
 - The profile: `.venv/bin/python -m src.profile_panel` (it reads `data/raw/`, 175 MB, and writes `output/profile/`). Before re-timing it, check `/proc/loadavg`.
 - Tests: `.venv/bin/python -m pytest tests -q` (204 passed, 1 skipped, before the profile tests exist).
 - Disk: 7.7 GB free on 2026-11-29.
+
+---
+
+# 2026-11-30: profile tests and rough spots (S8)
+
+## 0. Session Metadata
+- **Model:** Opus 5.5 (`claude-opus-5-5`); no model switch during the session.
+- **Effort:** `high` (checked with `echo "$CLAUDE_EFFORT"`).
+- **Date / session #:** 2026-11-30, S8, written after S7 above in the same file.
+
+## 1. Goal
+- **Project:** estimate how much city investments and major events contributed to Edmonton assessed values, and show it on an interactive map.
+- **This session:** S7 §4 steps 2 and 3 for the profile's stage 1: unit tests for `src/profile_panel.py`, then its three rough spots.
+
+## 2. Current State
+### ✅ Completed
+- **The SessionStart "handoff owed" warning was stale.** It read the S5/S6 file because this checkout lacked S7 (PR #16, merged). S7 covers all three commits it named.
+- **`4c271f6`, `tests/test_profile_panel.py` (new):** 51 tests on synthetic years, built with `acct()` rows and `write_panel()` (parquet plus `manifest.json` in `tmp_path`). None reads `data/raw/`.
+  - **Covers:** manifest rows and sha256; `self_test_known` (each changed value, repeated accounts); `reconcile`; `turnover` counts; a repeated account raising in `turnover`; B3 gaps inside and outside 2024–25; `legal_kind` shapes; one case per property group; the `.0` house-number and year-built normalisation in `typed` and `change_flags`; null-on-one-side as a change; `classify` (every class); `candidate_pairs` radius, unshared flag, and cross-cell pairs on both axes; `mutual_nearest`; `tolerance_rows` true/wrong/unconfirmed and the unshared view; `street_skeleton`/`_edit1`; a whole `run()` on a 3-year panel; `run()` stopping before writing; `main` exiting 1.
+  - **Break-on-purpose:** 24 mutations of `src/profile_panel.py`, each turning a test red. Dropping the x-neighbour grid cells first stayed green, because the cross-cell test only stepped in latitude; it now steps on both axes with 1 m offsets.
+- **`fe59647`, the three rough spots:**
+  - **Bare-land condo is no longer a group.** The rule placed 1 account (2015) in 14 years. `property_group()` sends those accounts to `res_condo_unit`; F5 still counts `own_coordinate_lot_200m2_plus`, and the report notes it when no year exceeds `BARELAND_FEW = 5`.
+  - **C1:** when no pair reaches `RECENTROID_SHARE` (0.5), the report says so and names the largest: 2023→2024 at 25.6%.
+  - **D3's heading** names both truth sets. The `tolerance_rows` docstring was fixed to match.
+  - 4 more tests, and 3 more mutations (each note's `if`, and the group put back), each red.
+- **Real run after the fixes:** `.venv/bin/python -m src.profile_panel` finished, self-tests passed, 41 tables. The report's "Found, not asked" section has 4 lines: B3 (33 gaps outside 2024–25), C1, F5 and the unreproduced tax-viz shift.
+- **Suite on `feat/profile-panel`:** 259 passed, 1 skipped. Every `scripts/check_*.py` exits 0.
+- Both commits were pushed to `feat/profile-panel`. **No PR is open.**
+
+### ⚠️ In Progress
+- Stage 1 still lacks its doc updates and its PR (§4 steps 1–4).
+
+### ❌ Blocking Issues
+- None.
+
+## 3. Technical Learnings
+- **polars:** an expression like `legal_kind(pl.col("legal"))` comes out named `literal`, so alias it (`select(k=...)`) before reading it.
+- **The grid join in `candidate_pairs()`** searches 3×3 cells of 100 m. A test that steps in only one axis cannot see a broken neighbour on the other.
+- **F5 per year:** `own_coordinate` is 0 in every year but 2015 (1). `lot_size_null` is 142,648 in 2024, which is every unit account that year.
+- **The mutation script** is in this session's scratchpad (`mutate.py`), not in the repo. It applies each `(old, new)` replacement to `src/profile_panel.py`, runs the test file, and restores the source in a `finally`.
+- **Memory:** the real run needs about 10 GB RSS. 16 GB was available.
+- The template-update notice (3 files since `12893bf`: `tests/test_todo_ids.py`, `tools/todo_archive.py`, `tools/todo_ids.py`) was reported to the owner and is not evaluated.
+
+## 4. Next Steps (prioritized)
+1. **`git switch feat/profile-panel`** (check `gh pr list --head feat/profile-panel --state all` first), then do the doc updates from S7 §4 step 4:
+   - `docs/SPEC_panel_profile.md`: status approved and staged (2026-11-29), and the three-spellings definition of the 315.
+   - `docs/DECISIONS.md`: rows citing the new tests, e.g. the bare-land finding (`test_f5_records_when_the_bareland_rule_finds_almost_nothing`) and "link by account number, position as a replat detector" if the owner locks it.
+   - `data/DATA.md`: the S7 §3 findings.
+   - `docs/DATA_ISSUES.md`: the 2025 float formats, the 2024 lot sizes, the 2025 zoning nulls, the street typos and the 16.5 km move.
+   - `TODO.md`: T-2 is partly done; add a stage-2 item.
+2. **Run** `.venv/bin/python -m pytest tests -q && for c in scripts/check_*.py; do .venv/bin/python "$c" || exit 1; done`. Then reword the WIP commit `71c59d8` if wanted, and open the PR.
+   - It changes `data/DATA.md`, so the body opens with "After merge: press Sync in the claude.ai Project." and the changed synced paths.
+   - It touches `src/`, so the owner merges it.
+3. **Run `/code-review`** on the PR before handing it over.
+4. **Then stage 2** (station points, `dkk9-cj3x`, blocks H–K), and after that the linker plan (T-3).
+5. **Ask the owner** whether to evaluate the template update (3 files).
+
+## 5. Restoration Procedure
+- `cd ~/edmonton-land-value`, then run `gh issue list --state open` as a bare call. It showed no open issues on 2026-11-30.
+- `git fetch origin`, then `git switch feat/profile-panel` (tip `fe59647`). Push with a bare `git push origin feat/profile-panel`. PR bodies go through `--body-file` in `/tmp/claude-1000/`.
+- Tests: `.venv/bin/python -m pytest tests -q` (259 passed, 1 skipped on `feat/profile-panel`). Profile tests alone: `tests/test_profile_panel.py` (55).
+- The profile: `.venv/bin/python -m src.profile_panel`. Check `free -g` and `/proc/loadavg` first.
+- Disk: 7.7G free on 2026-11-30.
