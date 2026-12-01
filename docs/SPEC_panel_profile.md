@@ -1,6 +1,6 @@
 # SPEC: profiling the raw assessment panel
 
-Written 2026-11-15 (S3). **Status: a plan awaiting the owner's approval.** It lists what a profile run must measure so the linker plan (`src/build_panel.py`) can be written from numbers, not guesses. No profile has been run.
+Written 2026-11-15 (S3). **Status: approved 2026-11-29, in two stages.** Stage 1, blocks A–G with the §5 self-tests on `data/raw/`, is built (`src/profile_panel.py`, tests in `tests/test_profile_panel.py`; report in `output/profile/`, first run 2026-11-30). Stage 2 is the ring counts in B, D and F plus blocks H–K, which need station points from `fhxi-cnhe`, a hand-kept NAIT point and a download of `dkk9-cj3x`. It lists what a profile run must measure so the linker plan (`src/build_panel.py`) can be written from numbers, not guesses. What stage 1 found is in `data/DATA.md`.
 
 **Read this before** writing or running the profile, and before writing the linker plan.
 
@@ -21,14 +21,14 @@ Measured 2026-11-14/15 through the API unless tagged. The profile reproduces the
 | `account_number` is unique within a year | distinct count equals row count in 2012, 2015 and 2023 |
 | `assessed_value` is never null; about 1,000 rows per year are zero | 1,058 / 992 / 988 |
 | Missing coordinates | 381 (2012), 326 (2015), **9,472 (2023)** |
-| 10310 102 St NW | 315 accounts in 2021–23, none in 2024–25 (S1) |
+| 10310 102 St NW | 315 accounts in 2021–23, none in 2024–25 (S1). The 315 counts three spellings of the street: `102 STREET NW` 309, `102 SSTREET NW` 4, `102 STSREET NW` 2 (profile, 2026-11-30) |
 | `legal_description` has at least two shapes | `Plan: 4592AD  Block: 28  Lot: 18` for a lot; `Plan: 7821593  Unit: 8` for a condo unit |
 | `suite` is filled on 66,215 / 73,672 / 83,522 rows | 2012 / 2015 / 2023 |
 | `year_built` is null on about 20,000 rows a year; among residential rows with a suite, almost never | 132 / 31 / 27 |
 | `zoning` is never null; the 2023 roll still uses the pre-2024 codes | top codes RF1, RA7, RSL |
 | `tax_class_pct_1..3` are text, not numbers | field metadata |
-| Yearly account loss 0.15–0.91%; coordinates re-centroided by a median of 58 m, up to 559 m | *[reported by `edmonton-tax-viz`, not re-measured]* |
-| 2,448 accounts are in 2023 and the current roll but missing from 2025 | *[reported by `edmonton-tax-viz`]* |
+| Yearly account loss 0.15–0.91%; coordinates re-centroided by a median of 58 m, up to 559 m | *[reported by `edmonton-tax-viz`]*. The shift is **not reproduced** by the profile (2026-11-30): no account moves in 2012→2018, and no year pair has a majority of accounts moving (block C1) |
+| 2,448 accounts are in 2023 and the current roll but missing from 2025 | *[reported by `edmonton-tax-viz`]*, reproduced exactly by the profile (2026-11-30) |
 | The City values houses (one to three units), highrise, lowrise and townhome condos with separate models; condo buildings also hold accessory units (parking, storage) as their own accounts | `docs/SPEC_event_study.md` §3A |
 
 ## 3. The measurements
