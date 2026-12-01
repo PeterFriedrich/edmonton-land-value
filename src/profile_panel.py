@@ -125,12 +125,14 @@ def typed(df):
     never silently turned into a null.
     """
     legal = pl.col("legal_description").str.replace_all(r"\s+", " ").str.strip_chars()
-    # The 2025 slice writes house numbers as floats ("870.0" for "870").
+    # The 2025 slice writes house numbers and suites as floats ("870.0" for "870").
     house = pl.col("house_number").str.replace(r"\.0$", "")
+    suite = pl.col("suite").str.replace(r"\.0$", "")
     out = df.with_columns(
         *[pl.col(c).cast(pl.Float64, strict=False).alias(f"n_{c}") for c in NUMERIC],
         legal.alias("legal"),
         house.alias("house"),
+        suite.alias("suite_norm"),
     ).with_columns(
         (pl.col("n_longitude") * M_PER_DEG_LON).alias("x"),
         (pl.col("n_latitude") * M_PER_DEG_LAT).alias("y"),
@@ -138,7 +140,7 @@ def typed(df):
         legal_kind=legal_kind(pl.col("legal")),
         address=pl.when(pl.col("house").is_not_null() & pl.col("street_name").is_not_null())
         .then(pl.concat_str([pl.col("house"), pl.col("street_name"),
-                             pl.col("suite").fill_null("")], separator="|"))
+                             pl.col("suite_norm").fill_null("")], separator="|"))
         .otherwise(None),
     )
     coord_n = out.filter(pl.col("has_coords")).group_by("latitude", "longitude").agg(
@@ -343,6 +345,7 @@ def block_a(rep, frames, fields):
                      "acct_non_digit": int(acct.str.contains(r"\D").sum()),
                      "house_number_dot0": int(df["house_number"].str.ends_with(".0").sum()),
                      "year_built_dot0": int(df["year_built"].str.ends_with(".0").sum()),
+                     "suite_dot0": int(df["suite"].str.ends_with(".0").sum()),
                      "no_coords": int((~df["has_coords"]).sum()),
                      "outside_bbox": outside})
     a1 = pl.DataFrame(rows)
@@ -464,9 +467,9 @@ def block_b(rep, frames, turn):
 
 # ---------------------------------------------------------------- C
 
-# House number without a trailing ".0", and year built as a number: the 2025
-# slice writes both as floats, which is a format change, not a property change.
-CHANGE_FIELDS = ["legal", "house", "street_name", "suite", "neighbourhood_name",
+# House number and suite without a trailing ".0", and year built as a number: the
+# 2025 slice writes all three as floats, a format change, not a property change.
+CHANGE_FIELDS = ["legal", "house", "street_name", "suite_norm", "neighbourhood_name",
                  "zoning", "mill_class_1", "n_year_built", "garage"]
 
 

@@ -77,12 +77,14 @@ def test_legal_kind_shapes(legal, kind):
     assert df.select(k=pp.legal_kind(pl.col("legal")))["k"][0] == kind
 
 
-def test_typed_normalises_house_number_and_legal_whitespace():
-    df = typed([acct("1", 2025, house_number="870.0", legal_description="Plan:  123   Block: 1 Lot: 2 "),
-                acct("2", 2025, house_number="870")])
+def test_typed_normalises_house_number_suite_and_legal_whitespace():
+    df = typed([acct("1", 2025, house_number="870.0", suite="68.0",
+                     legal_description="Plan:  123   Block: 1 Lot: 2 "),
+                acct("2", 2025, house_number="870", suite="68")])
     assert df["house"].to_list() == ["870", "870"]
+    assert df["suite_norm"].to_list() == ["68", "68"]
     assert df["legal"][0] == "Plan: 123 Block: 1 Lot: 2"
-    assert df["address"][0] == df["address"][1] == "870|100 STREET NW|"
+    assert df["address"][0] == df["address"][1] == "870|100 STREET NW|68"
 
 
 def test_unparseable_number_is_counted_not_silently_nulled():
@@ -168,10 +170,10 @@ def test_turnover_raises_on_a_repeated_account():
 
 
 def test_change_flags_ignore_the_2025_float_format():
-    prev = typed([acct("1", 2024)])
-    cur = typed([acct("1", 2025, house_number="100.0", year_built="1990.0")])
+    prev = typed([acct("1", 2024, suite="68")])
+    cur = typed([acct("1", 2025, house_number="100.0", year_built="1990.0", suite="68.0")])
     c = pp.change_flags(pp.turnover(prev, cur)[0])
-    assert not c["chg_house"][0] and not c["chg_n_year_built"][0]
+    assert not c["chg_house"][0] and not c["chg_n_year_built"][0] and not c["chg_suite_norm"][0]
     assert c["shift_m"][0] == 0 and not c["moved"][0]
 
 
