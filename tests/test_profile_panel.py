@@ -228,6 +228,13 @@ def test_self_test_known_raises_on_a_changed_value(key, value):
         pp.self_test_known(_known_frames(), **{**KNOWN, key: value})
 
 
+def test_self_test_known_counts_the_2025_float_house_number():
+    frames = {2025: typed([acct("1", 2025, house_number="10310.0", street_name="102 STREET NW")])}
+    checks = pp.self_test_known(frames, rows={2025: 1}, unique_years=(), zeros={}, missing={},
+                                address=("10310", ("102 STREET NW",), {2025: 1}))
+    assert checks.filter(pl.col("fact").str.starts_with("accounts at"))["measured"].to_list() == ["1"]
+
+
 def test_self_test_known_raises_on_repeated_accounts():
     frames = {2015: typed([acct("1", 2015, assessed_value="0"), acct("1", 2015, lat=None),
                            acct("3", 2015, house_number="10310", street_name="102 SSTREET NW")])}
@@ -371,6 +378,19 @@ def test_run_writes_the_report_on_a_synthetic_panel(tmp_path):
     assert d3.select("truth_links", "true", "wrong").row(0) == (1, 1, 0)
 
 
+def test_run_header_gives_every_publisher_stamp(tmp_path):
+    raw, out = tmp_path / "raw", tmp_path / "out"
+    years = _panel()
+    slices = write_panel(raw, years)
+    slices["2023"]["publisher_last_modified"] = "Tue, 13 Jan 2026 10:00:00 GMT"
+    (raw / "manifest.json").write_text(json.dumps({"slices": slices}))
+    known = dict(rows={y: len(r) for y, r in years.items()}, unique_years=(), zeros={}, missing={},
+                 address=("101", ("100 STREET NW",), {2021: 1}))
+    pp.run(raw, out, known=known)
+    head = (out / "profile_report.md").read_text().split("\n\n")[1]
+    assert "Mon, 12 Jan 2026 15:09:57 GMT" in head and "Tue, 13 Jan 2026 10:00:00 GMT" in head
+
+
 def test_run_stops_on_a_known_fact_that_does_not_reproduce(tmp_path):
     raw = tmp_path / "raw"
     years = _panel()
@@ -410,6 +430,18 @@ def test_c1_records_when_no_pair_reaches_the_recentroiding_share(moved, flagged)
     assert bool(notes) is not flagged
     if notes:
         assert "2015→2016 at 33.3%" in notes[0]
+
+
+def test_c5_markdown_drops_only_the_nothing_changed_row():
+    # Two of three accounts move 30 m, so "moved only" outnumbers "nothing changed".
+    frames = {2015: typed([acct(str(i), 2015, lat=53.5 + i * 0.01) for i in range(3)]),
+              2016: typed([acct(str(i), 2016, lat=53.5 + i * 0.01 + (3 * D10 if i < 2 else 0))
+                           for i in range(3)])}
+    rep = pp.Report()
+    pp.block_c(rep, _turn(frames))
+    md = next(t["md"] for _, ts in rep.sections for t in ts if t["tid"] == "C5")
+    assert md["accounts"].to_list() == [2]
+    assert md["moved_25m"].to_list() == [True]
 
 
 @pytest.mark.parametrize("alone,flagged", [(1, True), (pp.BARELAND_FEW + 1, False)])

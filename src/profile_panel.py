@@ -321,7 +321,7 @@ def self_test_known(frames, rows=KNOWN_ROWS, unique_years=KNOWN_UNIQUE_YEARS,
     house, streets, counts = address
     for y, n in counts.items():
         df = frames[y]
-        got = df.filter((pl.col("house_number") == house) & pl.col("street_name").is_in(list(streets))).height
+        got = df.filter((pl.col("house") == house) & pl.col("street_name").is_in(list(streets))).height
         check(f"accounts at {house} {streets[0]}", y, n, got)
     return pl.DataFrame(checks)
 
@@ -582,11 +582,13 @@ def block_c(rep, turn):
     rep.table("C4g", "The same by group", "consecutive years", pl.concat(val_grp).sort("pair", "group"),
               md=pl.DataFrame())
     allc = pl.concat(combos)
-    tot = (allc.group_by("chg_n_year_built", "value_tail", "chg_legal", "lot_smaller", "lot_larger", "moved_25m")
-           .agg(pl.col("len").sum().alias("accounts")).sort("accounts", descending=True))
+    flags = ["chg_n_year_built", "value_tail", "chg_legal", "lot_smaller", "lot_larger", "moved_25m"]
+    # Flags break ties so the markdown's cut-off row is the same every run.
+    tot = (allc.group_by(flags).agg(pl.col("len").sum().alias("accounts"))
+           .sort(["accounts", *flags], descending=[True] + [False] * len(flags)))
     rep.table("C5", "Which changes happen together", "all consecutive pairs pooled; markdown shows the "
               "combinations other than 'nothing changed'", allc.sort("pair", "len", descending=[False, True]),
-              total=int(tot["accounts"].sum()), md=tot.slice(1, 25),
+              total=int(tot["accounts"].sum()), md=tot.filter(pl.any_horizontal(flags).fill_null(True)).head(25),
               note="year_built changed with a value tail suggests a redevelopment; a new legal description "
                    "with a smaller lot suggests a subdivision.")
     ru = pl.concat(reuse)
@@ -1057,10 +1059,10 @@ def run(raw_dir=DEFAULT_RAW, out_dir=DEFAULT_OUT, known=None):
     rep.table("S2", "Figures reported by edmonton-tax-viz (checked, not enforced)",
               "2023, 2025 and the current roll; C1", taxviz_checks(rep, raw_dir, frames, rep.csvs["C1"]),
               section=0)
-    stamp = {y: manifest["slices"][str(y)]["publisher_last_modified"] for y in years[:1]}
+    stamps = sorted({manifest["slices"][str(y)]["publisher_last_modified"] for y in years})
     header = ("# Profile of the raw assessment panel (blocks A–G)\n\n"
               f"Spec: `docs/SPEC_panel_profile.md`. Source: `{raw_dir.name}/` ({len(years)} years, "
-              f"{sum(f.height for f in frames.values()):,} rows; publisher stamp {stamp[years[0]]}). "
+              f"{sum(f.height for f in frames.values()):,} rows; publisher stamp {' / '.join(stamps)}). "
               f"{', '.join(map(str, sorted(INCOMPLETE_YEARS)))} are incomplete (whole buildings missing) "
               "and are labelled where they appear. Every table reconciles (rule 2) or the run fails. "
               "No value change is tabulated by ring (rule 1); blocks H–K are the next stage.")
