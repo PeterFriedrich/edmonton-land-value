@@ -30,7 +30,7 @@ while the guard stays green.
   - `assessed_value` is the **total**; there is no land/improvement split.
   - 🛑 **2024 and 2025 are incomplete:** whole buildings are missing. See `docs/DATA_ISSUES.md`.
   - API: the default page size is 1,000 and the server caps each request at 50k rows, so page and verify against the server count.
-  - Identifiers churn (accounts, neighbourhood names, coordinates), and `lot_size` sometimes holds ownership shares instead of m². These are reported by `edmonton-tax-viz` (its `data/DATA.md` and `docs/DATA_ISSUES.md` §3) and not yet re-measured here.
+  - Identifiers churn (accounts, neighbourhood names, coordinates), and `lot_size` sometimes holds ownership shares instead of m². First reported by `edmonton-tax-viz`; measured here by the profile (below).
   - Assessment year Y values the market at July 1 of Y−1 (City methodology).
   - **Measured 2026-11-15 by API count queries** (2012, 2015 and 2023 only):
     - `account_number` (text) is unique within a year.
@@ -43,6 +43,23 @@ while the guard stays green.
     - 2012–2023: `latitude` has at most 5 decimals (about 1 m), and 97.8–99.9% of rows have exactly 5 or fewer. Rows with no coordinates: 326–381 a year in 2012–2015, rising to 9,472 in 2023.
     - 2024, 2025 and the current roll: full float precision (up to 15 decimals), and no row lacks coordinates.
     - The same account can move: the first row of 2023 is at 53.43517, and in 2024 it is at 53.43600571 (about 90 m north). How often and how far is the profile's job (`docs/SPEC_panel_profile.md`), and it sets the linker's position tolerance.
+  - **Profiled 2026-11-30** (`.venv/bin/python -m src.profile_panel`, stage 1 of `docs/SPEC_panel_profile.md`; tables in `output/profile/`, gitignored). Defects in the City's data are in `docs/DATA_ISSUES.md`.
+    - `account_number` is unique in every year, 7–8 digits, with no leading zeros or non-digits.
+    - **2025 writes `house_number`, `year_built` and `suite` as floats** (`870.0`): 386,360, 412,964 and 9,510 rows. No earlier year does. Strip a trailing `.0` before comparing 2025 with any other year.
+    - **2024 `lot_size` is null on every `Unit:` legal description** (148,116 rows). 2025 has them again.
+    - **2025 `zoning` is null on 153,463 rows**, 148,641 of them `Unit:` legal descriptions.
+    - `zoning` changed on 87% of continuing accounts in 2023→2024. That is the new zoning bylaw, a real change.
+    - 2018 has 349 rows with null `mill_class_1` and `tax_class_pct_1`. `MA DERELICT RESIDENTIAL` is a new mill class in 2024 (198 accounts) and 2025 (223).
+    - **Missing coordinates** grow from 326–381 a year (2012–2015) to 3,996 (2022) and 9,472 (2023). Of 2023's, 4,447 had coordinates in 2022; Downtown has the most (1,710).
+    - **Coordinates:** no continuing account moves more than 2 m in 2012→2018. In 2018→2023, 30–864 accounts a year move. In 2023→2024, 25.6% move, by a median of 5.7 m (the regenerated precision). No year pair is a re-centroiding of most accounts, so `edmonton-tax-viz`'s 58 m median shift is not reproduced. Two moves are coordinate errors (`docs/DATA_ISSUES.md`).
+    - **Persistence:** of 2012 residential accounts, the share present in every year to 2023 is 98.6% for house-like, 98.2% for condo units, 99.6% for accessory units, 95.5% for vacant candidates and 90.4% for unclassified. 38 accounts are present, absent, then present again; 33 of those gaps are not wholly inside 2024–25.
+    - **Renumbering is rare:** 52 vanished accounts have a one-to-one successor with an identical legal description, across the 11 complete year pairs. Most vanished accounts are subdivisions, replats or removals.
+    - **A replat keeps addresses and redraws lots**, so an address match is not a link. Example: plan 1425542 fell from 285 accounts in 2018 to 200 in 2019, as plan 1820330 appeared with 102, on 222 St NW.
+    - **Position as a link key:** among accounts alone at their point, matching on position alone within 25 m finds 35 of the 38 renumberings confirmed by legal description, with 1 wrong link. The confirmed set is small. Against links confirmed by legal description or address, precision is about 0.62 at every radius from 5 to 100 m.
+    - **Shared points:** every condo unit and accessory unit shares its exact coordinate with another account, against 0.03–0.11% of house-like accounts. Position cannot tell units in one building apart.
+    - **Property groups:** there is no property-type field. The candidate rule is `property_group()` in `src/profile_panel.py`. A bare-land condo (a `Unit` account alone at its point, with a lot of 200 m² or more) matches 1 account in 14 years, so position cannot find bare-land condos and they are not a group.
+    - **Street spellings:** 46 streets have more than one spelling, each a one-letter typo of the street-type word (`102 SSTREET NW`). `7327 SOUTH TERWILLEGAR DRIVE NW` is a street name with a house number inside it.
+    - **`lot_size`:** in 2023 the median is 511 m² for house-like accounts, 97 m² for condo units and 3 m² for accessory units, so on `Unit` accounts it is not land area. One shared point a year has lot sizes summing to about 1.
 
 ### Property Assessment Data (Current Calendar Year)
 - **Dataset id:** `q7d6-ambg`. 439,825 rows on 2026-11-14; **retrieved 2026-11-29 with 439,806 rows**, publisher `Last-Modified: Mon, 23 Nov 2026 09:51:47 GMT`. Fields: `account_number, suite, house_number, street_name, neighbourhood_id, neighbourhood, ward, assessed_value, tax_class, garage, mill_class_1..3, tax_class_pct_1..3, latitude, longitude, point_location`. No `assessment_year` field. Has `ward` and `tax_class`. No `year_built`, `zoning` or `lot_size`: those are in `dkk9-cj3x`. Account numbers can differ from `qi6a-xuwt` for the same parcel (reported by `edmonton-tax-viz`).
