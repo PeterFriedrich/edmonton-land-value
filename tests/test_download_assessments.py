@@ -73,13 +73,17 @@ class FakeServer:
 def server():
     hist = _rows(2012, 7) + _rows(2013, 5) + _rows(2024, 3)
     cur = [{k: v for k, v in r.items() if k != "assessment_year"} for r in _rows(2026, 4)]
-    return FakeServer({da.HISTORICAL: hist, da.CURRENT: cur})
+    info = [{k: v for k, v in r.items() if k != "assessment_year"} for r in _rows(2027, 2)]
+    stations = [{k: v for k, v in r.items() if k != "assessment_year"} for r in _rows(2028, 1)]
+    return FakeServer({da.HISTORICAL: hist, da.CURRENT: cur, "dkk9-cj3x": info, "fhxi-cnhe": stations})
 
 
 def test_happy_path_writes_every_slice_and_manifest(server, tmp_path):
     pq = pytest.importorskip("pyarrow.parquet")
     manifest = da.run(tmp_path, fetch_fn=server, page_size=3)
-    assert set(manifest["slices"]) == {"2012", "2013", "2024", "current"}
+    assert set(manifest["slices"]) == {"2012", "2013", "2024", "current", "property_info", "lrt_stations"}
+    assert (manifest["slices"]["property_info"]["rows"], manifest["slices"]["lrt_stations"]["dataset"]) == (
+        2, "fhxi-cnhe")
     s = manifest["slices"]["2012"]
     assert (s["rows"], s["server_count"], s["incomplete"]) == (7, 7, False)
     assert manifest["slices"]["2024"]["incomplete"] is True
@@ -100,7 +104,7 @@ def test_page_boundary_exact_multiple(server):
 def test_silent_truncation_is_refused(server, tmp_path):
     server.cap = 4  # the server stops serving at 4 rows and says nothing
     with pytest.raises(da.SliceError, match="fetched 4 rows, server count is 7"):
-        da.run(tmp_path, years=[2012], current=False, fetch_fn=server, page_size=3)
+        da.run(tmp_path, years=[2012], current=(), fetch_fn=server, page_size=3)
     assert not (tmp_path / "assessments_2012.parquet").exists()
 
 
@@ -148,7 +152,7 @@ def test_publisher_update_mid_slice_is_refused(server):
 
 def test_unknown_year_is_refused(server, tmp_path):
     with pytest.raises(da.SliceError, match="not on the server"):
-        da.run(tmp_path, years=[2011], current=False, fetch_fn=server)
+        da.run(tmp_path, years=[2011], current=(), fetch_fn=server)
 
 
 def test_missing_key_is_null_not_empty(tmp_path):
@@ -249,5 +253,37 @@ def test_main_reports_network_failure_as_exit_1(monkeypatch, tmp_path):
     def down(dataset, params):
         raise da.urllib.error.URLError("dns")
     monkeypatch.setattr(da, "fetch", down)
-    monkeypatch.setattr(da.run, "__defaults__", (None, True, down, da.PAGE_SIZE))
+    monkeypatch.setattr(da.run, "__defaults__", (None, tuple(da.CURRENT_ONLY), down, da.PAGE_SIZE, True))
     assert da.main(["--out-dir", str(tmp_path)]) == 1
+
+
+def test_no_history_fetches_only_the_named_current_slices(server, tmp_path):
+    pytest.importorskip("pyarrow.parquet")
+    manifest = da.run(tmp_path, current=("property_info",), history=False, fetch_fn=server, page_size=3)
+    assert set(manifest["slices"]) == {"property_info"}
+    # One count before and one after the slice; with history, server_years adds a dataset count.
+    assert server.counts_seen == 2
+
+
+def test_a_new_slice_keeps_the_slices_already_in_the_manifest(server, tmp_path):
+    pytest.importorskip("pyarrow.parquet")
+    da.run(tmp_path, years=[2012], current=("current",), fetch_fn=server, page_size=3)
+    manifest = da.run(tmp_path, current=("lrt_stations",), history=False, fetch_fn=server, page_size=3)
+    assert set(manifest["slices"]) == {"2012", "current", "lrt_stations"}
+
+
+def test_unknown_current_slice_is_refused(server, tmp_path):
+    with pytest.raises(da.SliceError):
+        da.run(tmp_path, current=("currnet",), history=False, fetch_fn=server)
+
+
+@pytest.mark.parametrize("argv,want", [
+    ([], (tuple(da.CURRENT_ONLY), True)),
+    (["--no-current"], ((), True)),
+    (["--no-history", "--only", "lrt_stations"], (("lrt_stations",), False)),
+])
+def test_main_passes_the_slices_to_run(monkeypatch, tmp_path, argv, want):
+    seen = {}
+    monkeypatch.setattr(da, "run", lambda out, years, current, history: seen.update(c=current, h=history))
+    assert da.main(["--out-dir", str(tmp_path), *argv]) == 0
+    assert (seen["c"], seen["h"]) == want

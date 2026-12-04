@@ -1,7 +1,9 @@
 """Download Edmonton assessment rolls into data/raw/, one parquet file per year.
 
 Pulls the historical panel ``qi6a-xuwt`` one assessment year at a time, plus
-the current roll ``q7d6-ambg``, and writes ``manifest.json`` beside them.
+three current-only datasets: the current roll ``q7d6-ambg``, the current
+property information ``dkk9-cj3x`` (legal description, floor area) and the LRT
+station platforms ``fhxi-cnhe``. Writes ``manifest.json`` beside them.
 
 Every value is kept as the text the API returned (SODA2 JSON sends numbers as
 strings); typing is the profile's and the linker's job, so nothing is coerced
@@ -20,8 +22,9 @@ A slice is written only when all of these hold, otherwise the run fails:
 (``docs/DATA_ISSUES.md``: whole buildings are missing from those slices).
 
 Usage:
-    .venv/bin/python -m src.download_assessments            # every year + current roll
+    .venv/bin/python -m src.download_assessments            # every year + current-only sets
     .venv/bin/python -m src.download_assessments --years 2012 2013 --no-current
+    .venv/bin/python -m src.download_assessments --no-history --only property_info lrt_stations
 """
 
 import argparse
@@ -46,6 +49,10 @@ import certifi
 BASE_URL = "https://data.edmonton.ca/resource"
 HISTORICAL = "qi6a-xuwt"
 CURRENT = "q7d6-ambg"
+# Manifest key -> (dataset, file). Each is one slice with no year.
+CURRENT_ONLY = {"current": (CURRENT, "current_roll.parquet"),
+                "property_info": ("dkk9-cj3x", "property_info.parquet"),
+                "lrt_stations": ("fhxi-cnhe", "lrt_stations.parquet")}
 # The server caps a request at 50,000 rows.
 PAGE_SIZE = 50_000
 # docs/DATA_ISSUES.md, row dated 2026-11-14.
@@ -207,7 +214,9 @@ def save_manifest(manifest, path):
     os.replace(tmp, path)
 
 
-def run(out_dir, years=None, current=True, fetch_fn=fetch, page_size=PAGE_SIZE):
+def run(out_dir, years=None, current=tuple(CURRENT_ONLY), fetch_fn=fetch, page_size=PAGE_SIZE,
+        history=True):
+    """``current`` names the current-only slices to fetch (keys of CURRENT_ONLY)."""
     out_dir.mkdir(parents=True, exist_ok=True)
     free = shutil.disk_usage(out_dir).free
     if free < MIN_FREE_BYTES:
@@ -215,23 +224,26 @@ def run(out_dir, years=None, current=True, fetch_fn=fetch, page_size=PAGE_SIZE):
     manifest_path = out_dir / "manifest.json"
     manifest = load_manifest(manifest_path)
 
-    available = server_years(fetch_fn)
-    if years is None:
-        years = sorted(available)
-    missing = sorted(set(years) - set(available))
-    if missing:
-        raise SliceError(f"years not on the server: {missing}")
+    unknown = sorted(set(current) - set(CURRENT_ONLY))
+    if unknown:
+        raise SliceError(f"unknown current-only slices: {unknown}")
+    jobs = []
+    if history:
+        available = server_years(fetch_fn)
+        if years is None:
+            years = sorted(available)
+        missing = sorted(set(years) - set(available))
+        if missing:
+            raise SliceError(f"years not on the server: {missing}")
+        jobs = [(HISTORICAL, f"assessment_year={y}", y, f"assessments_{y}.parquet", str(y))
+                for y in years]
+    jobs += [(dataset, None, None, name, k) for k, (dataset, name) in CURRENT_ONLY.items()
+             if k in current]
 
-    jobs = [(HISTORICAL, f"assessment_year={y}", y, f"assessments_{y}.parquet")
-            for y in years]
-    if current:
-        jobs.append((CURRENT, None, None, "current_roll.parquet"))
-
-    for dataset, where, year, name in jobs:
+    for dataset, where, year, name, key in jobs:
         rows, fields, meta = download_slice(fetch_fn, dataset, where, year, page_size)
         path = out_dir / name
         write_parquet(rows, fields, path)
-        key = str(year) if year is not None else "current"
         manifest["slices"][key] = {
             "dataset": dataset,
             "year": year,
@@ -254,11 +266,15 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--out-dir", type=Path, default=DEFAULT_OUT)
     p.add_argument("--years", type=int, nargs="+", help="default: every year the server has")
-    p.add_argument("--no-current", action="store_true", help=f"skip the current roll {CURRENT}")
+    p.add_argument("--no-current", action="store_true", help="skip every current-only slice")
+    p.add_argument("--only", nargs="+", choices=list(CURRENT_ONLY), help="current-only slices to fetch "
+                   "(default: all)")
+    p.add_argument("--no-history", action="store_true", help=f"skip the {HISTORICAL} years")
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stderr)
+    current = () if args.no_current else tuple(args.only or CURRENT_ONLY)
     try:
-        run(args.out_dir, args.years, not args.no_current)
+        run(args.out_dir, args.years, current, history=not args.no_history)
     except (SliceError, OSError, http.client.HTTPException, ValueError, KeyError) as exc:
         log.error(json.dumps({"event": "failed", "error": f"{type(exc).__name__}: {exc}"}))
         return 1
