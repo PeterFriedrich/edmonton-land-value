@@ -1,28 +1,34 @@
-"""Profile the raw assessment panel: docs/SPEC_panel_profile.md, blocks A–G.
+"""Profile the raw assessment panel: docs/SPEC_panel_profile.md, blocks A–K.
 
-Read-only over the downloader's parquet files in data/raw/. It writes one
-markdown report and its CSV tables to output/profile/ and nothing else: no
-panel, no links, no data contract.
+Read-only over the downloader's parquet files in data/raw/ and the hand-kept
+station table data/stations.csv. It writes one markdown report and its CSV
+tables to output/profile/ and nothing else: no panel, no links, no data
+contract.
 
 Two rules from the spec hold throughout:
-  1. It measures no effect. There are no station rings in this stage, and no
-     value change is ever tabulated by distance to a station.
+  1. It measures no effect. Tables by station ring hold counts only; no value
+     change is ever tabulated by ring.
   2. Every table reconciles. Each pair-of-years table satisfies
      continuing + vanished = last year's total and continuing + appeared = this
      year's total, and every by-group table sums to its total. A count that
      does not reconcile raises ProfileError; it is never a footnote.
 
-Self-tests (spec §5) stop the run: each year's rows and sha256 equal the
-manifest, and the five known facts of spec §2 are reproduced exactly. The two
-figures reported by edmonton-tax-viz are checked and reported, not enforced.
+Self-tests (spec §5) stop the run: each file's rows and sha256 equal the
+manifest, the five known facts of spec §2 are reproduced exactly, and every
+event station in data/stations.csv has a point. The two figures reported by
+edmonton-tax-viz and the first ring counts of docs/SPEC_event_study.md §4 are
+checked and reported, not enforced.
 
-Blocks H–K (the current-roll join, the rings, the 2024–25 loss in the rings,
-fixed positions, study counts) need station points and dkk9-cj3x and are the
-next stage.
+Rings (blocks B, D, F and H–K) are a count, not the study's final assignment:
+straight-line distance from the account's 2015 point (its own year's point when
+it has none in 2015) to the nearest station of the line. The comparison zone is
+an upper bound: it does not yet exclude Valley Line West stations, and the
+market-area rule (docs/SPEC_event_study.md §5) is not applied.
 
 Usage:
     .venv/bin/python -m src.profile_panel
-    .venv/bin/python -m src.profile_panel --raw-dir data/raw --out-dir output/profile
+    .venv/bin/python -m src.profile_panel --raw-dir data/raw --out-dir output/profile \
+        --stations data/stations.csv
 """
 
 import argparse
@@ -38,6 +44,8 @@ import polars as pl
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_RAW = ROOT / "data" / "raw"
 DEFAULT_OUT = ROOT / "output" / "profile"
+DEFAULT_STATIONS = ROOT / "data" / "stations.csv"
+CURRENT_FILES = {"current": "q7d6-ambg", "property_info": "dkk9-cj3x", "lrt_stations": "fhxi-cnhe"}
 
 NUMERIC = ["assessment_year", "latitude", "longitude", "year_built", "lot_size",
            "assessed_value", "tax_class_pct_1", "tax_class_pct_2", "tax_class_pct_3"]
@@ -87,6 +95,24 @@ KNOWN_ADDRESS = ("10310", ("102 STREET NW", "102 SSTREET NW", "102 STSREET NW"),
 TAXVIZ_MISSING_2025 = 2_448
 TAXVIZ_MEDIAN_SHIFT_M = 58
 TAXVIZ_MAX_SHIFT_M = 559
+
+# Rings: docs/SPEC_event_study.md §4–§5. Counts only (rule 1).
+LINES = ("metro_line", "valley_line_se")
+POSITION_YEAR = 2015
+DOWNTOWN = "DOWNTOWN"
+RING_INNER_M, RING_OUTER_M, SPILLOVER_M = 400, 800, 1600
+COMPARISON_MAX_M = 5000
+OTHER_STATION_MIN_M = 1600
+RINGS = ["0-400", "400-800", "800-1600", "comparison", "near_other_station", "beyond_5km",
+         "edge_station", "downtown", "no_position"]
+RING = pl.Enum(RINGS)
+STUDY_RINGS = ["0-400", "400-800", "800-1600", "comparison"]
+NEAR_RINGS = ["0-400", "400-800", "800-1600"]
+# docs/SPEC_event_study.md §4, measured on the 2015 roll through the API with an
+# approximate NAIT point: (no suite, suite, neighbourhoods with 50+ no-suite).
+SPEC4_FIRST_COUNTS = {("metro_line", 400): (185, 233, 1), ("metro_line", 800): (1_015, 786, 4),
+                      ("valley_line_se", 400): (3_120, 1_001, 14), ("valley_line_se", 800): (9_093, 2_677, 19)}
+NBHD_MIN_ACCOUNTS = 50
 
 STREET_TYPES = {"STREET", "AVENUE", "ROAD", "DRIVE", "WAY", "CRESCENT", "CLOSE",
                 "COURT", "PLACE", "BOULEVARD", "LANE", "TRAIL", "GATE", "LINK",
@@ -247,7 +273,7 @@ class Report:
 
 
 # Integer columns that are labels, printed without a thousands separator.
-LABEL_INTS = {"year", "gap_from", "gap_to", "radius_m"}
+LABEL_INTS = {"year", "gap_from", "gap_to", "radius_m", "year_missing_from", "within_m"}
 
 
 def md_table(df, max_rows=60):
@@ -290,14 +316,21 @@ def pair_label(a, b):
 
 # ---------------------------------------------------------------- self-tests
 
-def self_test_manifest(raw_dir, manifest, frames):
-    for y, df in frames.items():
-        s = manifest["slices"][str(y)]
-        if df.height != s["rows"]:
-            raise ProfileError(f"{y}: {df.height} rows, manifest says {s['rows']}")
+def self_test_manifest(raw_dir, manifest, frames, current=CURRENT_FILES):
+    """Each year's frame, and each current-only file, against its manifest rows and sha256."""
+    checks = [(str(y), df.height) for y, df in frames.items()]
+    for key, dataset in current.items():
+        s = manifest["slices"].get(key)
+        if s is None or s["dataset"] != dataset:
+            raise ProfileError(f"manifest has no '{key}' slice of {dataset}; run the downloader")
+        checks.append((key, pl.scan_parquet(Path(raw_dir) / s["file"]).select(pl.len()).collect().item()))
+    for key, rows in checks:
+        s = manifest["slices"][key]
+        if rows != s["rows"]:
+            raise ProfileError(f"{key}: {rows} rows, manifest says {s['rows']}")
         h = hashlib.sha256((Path(raw_dir) / s["file"]).read_bytes()).hexdigest()
         if h != s["sha256"]:
-            raise ProfileError(f"{y}: file sha256 differs from the manifest")
+            raise ProfileError(f"{key}: file sha256 differs from the manifest")
 
 
 def self_test_known(frames, rows=KNOWN_ROWS, unique_years=KNOWN_UNIQUE_YEARS,
@@ -461,7 +494,7 @@ def block_b(rep, frames, turn):
           .with_columns(share=(pl.col("present_every_year") / pl.col("accounts")).round(4)).sort("group"))
     reconcile("B4 residential", int(b4["accounts"].sum()), first.height)
     rep.table("B4", f"Share of {sound[0]} residential accounts present in every year to {sound[-1]}",
-              f"{sound[0]} residential accounts, by {sound[0]} group; city-wide (rings are the next stage)",
+              f"{sound[0]} residential accounts, by {sound[0]} group; city-wide (B5 has the rings)",
               b4, total=first.height)
 
 
@@ -699,6 +732,7 @@ def tolerance_rows(cands, truth, label, points, view, truth_key):
 def block_d(rep, turn):
     rep.block("D. What happened to accounts that vanished or appeared?")
     counts, by_group, tol, examples, split_values = [], [], [], [], []
+    links = {}
     for (a, b), (_, van, app) in turn.items():
         lab = pair_label(a, b)
         legal = key_edges(van.filter(pl.col("legal_kind") != "none"), app.filter(pl.col("legal_kind") != "none"), "legal")
@@ -710,6 +744,12 @@ def block_d(rep, turn):
         vids, aids = van["account_number"].to_list(), app["account_number"].to_list()
         sv, sa = classify(vids, aids, strict_edges.rows())
         av, aa = classify(vids, aids, all_edges.rows())
+        lv, _ = classify(vids, aids, legal.rows())
+
+        def one_to_one(edges, cls):
+            return edges.filter(pl.col("v_acct").is_in([v for v, c in cls.items() if c == "one_to_one"]))
+        links[(a, b)] = {"one_to_one": {"legal": one_to_one(legal, lv), "legal_or_address": one_to_one(strict_edges, sv),
+                                        f"plus_position_{WORKING_RADIUS_M}m": one_to_one(all_edges, av)}}
         for view, cv, ca in (("legal_or_address", sv, sa), (f"plus_position_{WORKING_RADIUS_M}m", av, aa)):
             vc = pl.DataFrame({"account_number": list(cv), "cls": list(cv.values())},
                               schema={"account_number": pl.String, "cls": pl.String})
@@ -724,6 +764,7 @@ def block_d(rep, turn):
             reconcile(f"D1 {lab} {view} appeared", ac.height, app.height)
             counts.append(row)
             if view != "legal_or_address":
+                links[(a, b)]["classes"] = (vc, ac)
                 g = (van.select("account_number", "group").join(vc, on="account_number")
                      .group_by("group", "cls").len().with_columns(pair=pl.lit(lab), side=pl.lit("vanished")))
                 ga = (app.select("account_number", "group").join(ac, on="account_number")
@@ -791,6 +832,7 @@ def block_d(rep, turn):
     if split_values:
         rep.table("D6", "One-to-many cases: successors' summed value against the predecessor's",
                   "consecutive years, view with position", pl.DataFrame(split_values))
+    return links
 
 
 def block_d_shared(rep, frames):
@@ -1008,6 +1050,378 @@ def block_g(rep, frames, turn):
               g3, md=g3.pivot(on="pair", index="group", values="lot_over_5pct").fill_null(0).sort("group"))
 
 
+# ---------------------------------------------------------------- stations and rings
+
+def load_stations(raw_dir, path):
+    """(event stations with line, key, x, y, downtown_edge; every station's key, x, y).
+
+    A station named in fhxi-cnhe takes the mean of its platforms; any other needs a
+    typed point. Stops the run when an event station has no point.
+    """
+    hand = pl.read_csv(path, infer_schema_length=0)
+    need = {"line", "station", "fhxi_name", "latitude", "longitude", "downtown_edge", "source", "read_on"}
+    if need - set(hand.columns):
+        raise ProfileError(f"{Path(path).name}: missing columns {sorted(need - set(hand.columns))}")
+    plat = pl.read_parquet(Path(raw_dir) / "lrt_stations.parquet")
+    pts = plat.group_by("lrt_stop_description").agg(
+        pl.col("latitude").cast(pl.Float64).mean().alias("lat"),
+        pl.col("longitude").cast(pl.Float64).mean().alias("lon"))
+    fx = {n: (a, o) for n, a, o in pts.iter_rows()}
+    rows = []
+    for r in hand.iter_rows(named=True):
+        where = f"{Path(path).name}: {r['line']} {r['station']}"
+        if r["line"] not in LINES or r["downtown_edge"] not in ("yes", "no") or not r["source"]:
+            raise ProfileError(f"{where}: unknown line, downtown_edge not yes/no, or no source")
+        typed_point = bool(r["latitude"]) or bool(r["longitude"])
+        if r["fhxi_name"]:
+            if r["fhxi_name"] not in fx:
+                raise ProfileError(f"{where}: '{r['fhxi_name']}' is not a station in fhxi-cnhe")
+            if typed_point:
+                raise ProfileError(f"{where}: has both an fhxi-cnhe name and a typed point")
+            (lat, lon), key, origin = fx[r["fhxi_name"]], r["fhxi_name"], "fhxi-cnhe"
+        else:
+            if not (r["latitude"] and r["longitude"]):
+                raise ProfileError(f"{where}: no fhxi-cnhe name and no typed point")
+            lat, lon, key, origin = float(r["latitude"]), float(r["longitude"]), r["station"], "hand-kept"
+        rows.append({"line": r["line"], "station": r["station"], "key": key, "lat": lat, "lon": lon,
+                     "downtown_edge": r["downtown_edge"] == "yes", "origin": origin})
+    event = pl.DataFrame(rows)
+    if event.select("line", "key").is_duplicated().any():
+        raise ProfileError(f"{Path(path).name}: a station is listed twice for one line")
+    for line in LINES:
+        if event.filter((pl.col("line") == line) & ~pl.col("downtown_edge")).height == 0:
+            raise ProfileError(f"{Path(path).name}: {line} has no station outside the downtown edge")
+    every = pl.concat([pts.select(key="lrt_stop_description", lat="lat", lon="lon"),
+                       event.filter(pl.col("origin") == "hand-kept").select("key", "lat", "lon")]).unique("key")
+    xy = dict(x=pl.col("lon") * M_PER_DEG_LON, y=pl.col("lat") * M_PER_DEG_LAT)
+    return event.with_columns(**xy), every.with_columns(**xy)
+
+
+def _nearest(points, x, y):
+    if points.height == 0:
+        return pl.lit(None, dtype=pl.Float64)
+    return pl.min_horizontal([dist_m(x, y, pl.lit(px), pl.lit(py)) for px, py in points.select("x", "y").iter_rows()])
+
+
+def ring_expr(stations, line, x=pl.col("rx"), y=pl.col("ry"), nbhd=pl.col("neighbourhood_name")):
+    """One ring per account for ``line`` (docs/SPEC_event_study.md §4–§5); every account gets one."""
+    event, every = stations
+    ev = event.filter(pl.col("line") == line)
+    core = _nearest(ev.filter(~pl.col("downtown_edge")), x, y)
+    edge = _nearest(ev.filter(pl.col("downtown_edge")), x, y)
+    other = _nearest(every.filter(~pl.col("key").is_in(ev["key"].to_list())), x, y)
+    return (pl.when(x.is_null() | y.is_null()).then(pl.lit("no_position"))
+            .when(nbhd == DOWNTOWN).then(pl.lit("downtown"))
+            .when((edge < core).fill_null(False)).then(pl.lit("edge_station"))
+            .when(core <= RING_INNER_M).then(pl.lit("0-400"))
+            .when(core <= RING_OUTER_M).then(pl.lit("400-800"))
+            .when(core <= SPILLOVER_M).then(pl.lit("800-1600"))
+            .when(core > COMPARISON_MAX_M).then(pl.lit("beyond_5km"))
+            .when((other <= OTHER_STATION_MIN_M).fill_null(False)).then(pl.lit("near_other_station"))
+            .otherwise(pl.lit("comparison")).cast(RING).alias(f"ring_{line}"))
+
+
+def add_rings(df, stations, anchor):
+    """Ring columns from the ``anchor`` point (account_number, x15, y15) or, without one, the row's own."""
+    n = df.height
+    out = (df.join(anchor, on="account_number", how="left")
+           .with_columns(rx=pl.coalesce("x15", pl.when(pl.col("has_coords")).then(pl.col("x"))),
+                         ry=pl.coalesce("y15", pl.when(pl.col("has_coords")).then(pl.col("y"))),
+                         pos_source=pl.when(pl.col("x15").is_not_null()).then(pl.lit("position_year"))
+                         .when(pl.col("has_coords")).then(pl.lit("own_year")).otherwise(pl.lit("none")))
+           .with_columns(*[ring_expr(stations, line) for line in LINES])
+           .drop("x15", "y15", "rx", "ry"))
+    reconcile("add_rings rows", out.height, n)
+    return out
+
+
+def anchor_points(frames, position_year):
+    return frames[position_year].filter(pl.col("has_coords")).select("account_number", x15="x", y15="y")
+
+
+def by_ring(df, keys, label):
+    """Long table: one row per line × ring × keys, each line reconciling to df's rows."""
+    parts = []
+    for line in LINES:
+        g = df.group_by(pl.col(f"ring_{line}").alias("ring"), *keys).len().with_columns(line=pl.lit(line))
+        reconcile(f"{label} {line}", int(g["len"].sum()), df.height)
+        parts.append(g)
+    return pl.concat(parts).select("line", "ring", *keys, "len").sort("line", "ring", *keys)
+
+
+def residential(df):
+    return df.filter(pl.col("group").str.starts_with("res_"))
+
+
+def block_b_rings(rep, frames):
+    sound = [y for y in sorted(frames) if y <= LAST_SOUND_YEAR]
+    first = residential(frames[sound[0]])
+    n = pl.concat([frames[y].select("account_number") for y in sound]).group_by("account_number").len()
+    f = first.join(n, on="account_number", how="left").with_columns(every=pl.col("len") == len(sound))
+    parts = []
+    for line in LINES:
+        g = f.group_by(pl.col(f"ring_{line}").alias("ring"), "group").agg(
+            pl.len().alias("accounts"), pl.col("every").sum().alias("present_every_year"))
+        reconcile(f"B5 {line}", int(g["accounts"].sum()), first.height)
+        parts.append(g.with_columns(line=pl.lit(line)))
+    b5 = pl.concat(parts).with_columns(share=(pl.col("present_every_year") / pl.col("accounts")).round(4)) \
+        .select("line", "ring", "group", "accounts", "present_every_year", "share").sort("line", "ring", "group")
+    md = (b5.filter(pl.col("ring").cast(pl.String).is_in(STUDY_RINGS))
+          .group_by("line", "ring").agg(pl.col("accounts", "present_every_year").sum())
+          .with_columns(share=(pl.col("present_every_year") / pl.col("accounts")).round(4)).sort("line", "ring"))
+    rep.table("B5", f"Share of {sound[0]} residential accounts present in every year to {sound[-1]}, by ring",
+              f"{sound[0]} residential accounts, by line, ring and {sound[0]} group; each line sums to B4",
+              b5, total=first.height, md=md, note="Markdown pools the residential groups.")
+
+
+def block_d_rings(rep, turn, links):
+    parts = []
+    for (a, b), (_, van, app) in turn.items():
+        vc, ac = links[(a, b)]["classes"]
+        lab = pair_label(a, b)
+        for side, rows, cls in (("vanished", van, vc), ("appeared", app, ac)):
+            j = rows.select("account_number", *[f"ring_{l}" for l in LINES]).join(cls, on="account_number")
+            reconcile(f"D7 {lab} {side}", j.height, rows.height)
+            parts.append(by_ring(j, ["cls"], f"D7 {lab} {side}").with_columns(pair=pl.lit(lab), side=pl.lit(side)))
+    d7 = pl.concat(parts).select("pair", "side", "line", "ring", "cls", "len")
+    md = (d7.filter(~pl.col("pair").str.contains("incomplete") & (pl.col("side") == "vanished")
+                    & pl.col("ring").cast(pl.String).is_in(STUDY_RINGS))
+          .group_by("line", "ring", "cls").agg(pl.col("len").sum())
+          .pivot(on="cls", index=["line", "ring"], values="len").fill_null(0).sort("line", "ring"))
+    rep.table("D7", f"Successor classes by ring (view with position within {WORKING_RADIUS_M} m)",
+              "consecutive years, every account; each line of each pair sums to vanished (or appeared)", d7,
+              md=md, note="Markdown pools vanished accounts over the pairs with no incomplete year.")
+
+
+def block_f_rings(rep, frames, position_year):
+    parts = []
+    for y in sorted(frames):
+        parts.append(by_ring(residential(frames[y]), ["group"], f"F8 {y}").with_columns(year=pl.lit(y)))
+    f8 = pl.concat(parts).select("year", "line", "ring", "group", "len")
+    md = (f8.filter((pl.col("year") == position_year) & pl.col("ring").cast(pl.String).is_in(STUDY_RINGS))
+          .pivot(on="group", index=["line", "ring"], values="len").fill_null(0).sort("line", "ring"))
+    rep.table("F8", "Candidate groups by ring", f"every year, residential accounts; each line of each year "
+              f"sums to that year's residential rows; markdown shows {position_year}", f8, md=md)
+
+
+def load_current(raw_dir, frames, stations, position_year):
+    """The current roll typed like a year, with legal description, zoning, lot size and year built
+    from dkk9-cj3x. Returns (frame, H1 facts)."""
+    cur = pl.read_parquet(Path(raw_dir) / "current_roll.parquet").drop("point_location", ":id")
+    info = pl.read_parquet(Path(raw_dir) / "property_info.parquet",
+                           columns=["account_number", "legal_description", "zoning", "lot_size", "year_built",
+                                    "latitude", "longitude"])
+    dup_info = info.filter(pl.col("account_number").is_duplicated())
+    ids_c, ids_i = set(cur["account_number"]), set(info["account_number"])
+    both = cur.join(info.select("account_number", lat_i="latitude", lon_i="longitude"), on="account_number")
+    facts = {"current_rows": cur.height, "current_distinct": cur["account_number"].n_unique(),
+             "info_rows": info.height, "info_distinct": info["account_number"].n_unique(),
+             "in_both": len(ids_c & ids_i), "current_only": len(ids_c - ids_i), "info_only": len(ids_i - ids_c),
+             "both_same_point": int(((both["latitude"] == both["lat_i"]) & (both["longitude"] == both["lon_i"])).sum())}
+    uniq = info.join(dup_info.select("account_number").unique(), on="account_number", how="anti")
+    t = typed(cur.rename({"neighbourhood": "neighbourhood_name"})
+              .join(uniq.drop("latitude", "longitude"), on="account_number", how="left")
+              .with_columns(assessment_year=pl.lit(None, dtype=pl.String)))
+    reconcile("current roll rows after the dkk9-cj3x join", t.height, cur.height)
+    return add_rings(t, stations, anchor_points(frames, position_year)), facts
+
+
+def match_current(cur, year_df):
+    """Current accounts: in the year by account number, else by legal description, else by address,
+    each against the year's accounts that are not in the current roll."""
+    in_y = cur.join(year_df.select("account_number"), on="account_number", how="semi")
+    rest = cur.join(year_df.select("account_number"), on="account_number", how="anti")
+    y_only = year_df.join(cur.select("account_number"), on="account_number", how="anti")
+    legal = rest.filter(pl.col("legal").is_in(y_only["legal"].drop_nulls().implode()))
+    rest2 = rest.join(legal.select("account_number"), on="account_number", how="anti")
+    addr = rest2.filter(pl.col("address").is_in(y_only["address"].drop_nulls().implode()))
+    how = (pl.when(pl.col("account_number").is_in(in_y["account_number"].implode())).then(pl.lit("account"))
+           .when(pl.col("account_number").is_in(legal["account_number"].implode())).then(pl.lit("legal"))
+           .when(pl.col("account_number").is_in(addr["account_number"].implode())).then(pl.lit("address"))
+           .otherwise(pl.lit("unmatched")))
+    return cur.with_columns(match=how), y_only.height
+
+
+def block_h(rep, cur, facts, frames):
+    rep.block("H. How does the current roll join the history?")
+    rep.table("H1", "Current roll (q7d6-ambg) against current property information (dkk9-cj3x)",
+              "both files whole; 'same point' compares the latitude and longitude text", pl.DataFrame([facts]))
+    rows, ring_parts = [], []
+    for y in (LAST_SOUND_YEAR, max(frames)):
+        if y not in frames:
+            continue
+        m, y_only = match_current(cur, frames[y])
+        c = m.group_by("match").len()
+        reconcile(f"H2 {y}", int(c["len"].sum()), cur.height)
+        d = dict(c.iter_rows())
+        rows.append({"year": y, "current_accounts": cur.height, **{k: d.get(k, 0) for k in
+                     ("account", "legal", "address", "unmatched")}, "year_accounts_not_in_current": y_only})
+        ring_parts.append(by_ring(residential(m), ["match"], f"H3 {y}").with_columns(year=pl.lit(y)))
+    rep.table("H2", "Current accounts matched to a historical year", "current roll; a legal-description or "
+              "address match is to an account of that year that is not in the current roll; classes sum to "
+              "the current roll", pl.DataFrame(rows))
+    h3 = pl.concat(ring_parts).select("year", "line", "ring", "match", "len")
+    rep.table("H3", "The same by ring", "residential current accounts; ring from the 2015 point, else the "
+              "current one; each line sums to the residential current accounts", h3,
+              md=h3.filter((pl.col("year") == LAST_SOUND_YEAR) & pl.col("ring").cast(pl.String).is_in(STUDY_RINGS))
+              .pivot(on="match", index=["line", "ring"], values="len").fill_null(0).sort("line", "ring"),
+              note=f"Markdown shows the match to {LAST_SOUND_YEAR}.")
+
+
+def block_i(rep, frames, cur):
+    rep.block("I. How bad are 2024 and 2025 where it matters?")
+    base = frames[LAST_SOUND_YEAR].join(cur.select("account_number"), on="account_number", how="semi")
+    rows, parts = [], []
+    for y in sorted(INCOMPLETE_YEARS):
+        if y not in frames:
+            continue
+        miss = base.join(frames[y].select("account_number"), on="account_number", how="anti")
+        rows.append({"year_missing_from": y, "in_2023_and_current": base.height, "missing": miss.height})
+        res = residential(base).with_columns(missing=pl.col("account_number").is_in(miss["account_number"].implode()))
+        for line in LINES:
+            g = res.group_by(pl.col(f"ring_{line}").alias("ring")).agg(
+                pl.len().alias("in_2023_and_current"), pl.col("missing").sum().alias("missing"))
+            reconcile(f"I2 {y} {line}", int(g["in_2023_and_current"].sum()), res.height)
+            parts.append(g.with_columns(line=pl.lit(line), year_missing_from=pl.lit(y)))
+    rep.table("I1", f"Accounts in {LAST_SOUND_YEAR} and the current roll, missing from an incomplete year",
+              "every account", pl.DataFrame(rows))
+    i2 = (pl.concat(parts).with_columns(share=(pl.col("missing") / pl.col("in_2023_and_current")).round(4))
+          .select("year_missing_from", "line", "ring", "in_2023_and_current", "missing", "share")
+          .sort("year_missing_from", "line", "ring"))
+    rep.table("I2", "The same by ring", f"residential accounts in {LAST_SOUND_YEAR} and the current roll; ring from "
+              f"the 2015 point; each line sums to those accounts", i2,
+              md=i2.filter(pl.col("ring").cast(pl.String).is_in(STUDY_RINGS)))
+
+
+def block_j(rep, frames, stations, position_year):
+    rep.block("J. Where is each account?")
+    sound = [y for y in sorted(frames) if y <= LAST_SOUND_YEAR]
+    own = pl.concat([frames[y].filter(pl.col("has_coords"))
+                     .select("account_number", "neighbourhood_name", rx="x", ry="y", year=pl.lit(y))
+                     .with_columns(*[ring_expr(stations, l) for l in LINES]).drop("rx", "ry") for y in sound])
+    anchor = frames[position_year].filter(pl.col("has_coords")).select(
+        "account_number", *[pl.col(f"ring_{l}").alias(f"anchor_{l}") for l in LINES])
+    rows, trans = [], []
+    for line in LINES:
+        r = f"ring_{line}"
+        near = own.filter(pl.col(r).cast(pl.String).is_in(NEAR_RINGS)).select("account_number").unique()
+        o = own.join(near, on="account_number", how="semi")
+        per = o.group_by("account_number").agg(pl.col(r).n_unique().alias("rings"))
+        rows.append({"line": line, "accounts_in_or_near": per.height,
+                     "one_ring_every_year": int((per["rings"] == 1).sum()),
+                     "more_than_one_ring": int((per["rings"] > 1).sum()),
+                     f"no_{position_year}_point": o.join(anchor, on="account_number", how="anti")
+                     .select("account_number").n_unique()})
+        reconcile(f"J1 {line}", rows[-1]["one_ring_every_year"] + rows[-1]["more_than_one_ring"], per.height)
+        t = (o.join(anchor, on="account_number").filter(pl.col(r) != pl.col(f"anchor_{line}"))
+             .group_by(pl.col(f"anchor_{line}").alias(f"ring_from_{position_year}"), pl.col(r).alias("ring_that_year"))
+             .agg(pl.len().alias("account_years"), pl.col("account_number").n_unique().alias("accounts"))
+             .with_columns(line=pl.lit(line)))
+        trans.append(t)
+    rep.table("J1", "Accounts whose ring depends on which year's point is used",
+              f"accounts with a point within {SPILLOVER_M:,} m of a line's station in any year {sound[0]}–{sound[-1]}, "
+              "each year's own point", pl.DataFrame(rows))
+    j2 = pl.concat(trans).select("line", f"ring_from_{position_year}", "ring_that_year", "account_years", "accounts") \
+        .sort("line", "account_years", descending=[False, True])
+    rep.table("J2", f"Where those accounts go: their {position_year} ring against another year's",
+              "account-years whose ring differs from the one their 2015 point gives", j2,
+              total=int(j2["account_years"].sum()) if j2.height else 0)
+
+
+def chain_present(first_ids, frames, years, maps):
+    """2012 accounts followed to the last year, switching to a one-to-one successor when one is in ``maps``."""
+    c = pl.DataFrame({"acct0": first_ids, "cur": first_ids})
+    for a, b in zip(years, years[1:]):
+        present = frames[b].select(cur="account_number", here=pl.lit(True))
+        m = maps.get((a, b))
+        c = c.join(present, on="cur", how="left")
+        if m is not None and m.height:
+            c = (c.join(m.rename({"v_acct": "cur"}), on="cur", how="left")
+                 .with_columns(cur=pl.when(pl.col("here")).then(pl.col("cur")).otherwise(pl.col("a_acct")))
+                 .drop("a_acct"))
+        else:
+            c = c.with_columns(cur=pl.when(pl.col("here")).then(pl.col("cur")))
+        c = c.drop("here").filter(pl.col("cur").is_not_null())
+    return set(c["acct0"])
+
+
+def block_k(rep, frames, turn, links):
+    rep.block("K. Is there enough to study?")
+    sound = [y for y in sorted(frames) if y <= LAST_SOUND_YEAR]
+    first = residential(frames[sound[0]])
+    ids = first["account_number"].to_list()
+    views = ["legal", "legal_or_address", f"plus_position_{WORKING_RADIUS_M}m"]
+    linked = {"account": chain_present(ids, frames, sound, {})}
+    # Each view keeps the links the views before it made and adds its own for accounts still
+    # unlinked: a position edge can merge a one-to-one case into a larger one, and that must not
+    # take a link away.
+    maps = {}
+    for v in views:
+        for p, l in links.items():
+            if p[1] > LAST_SOUND_YEAR:
+                continue
+            new, old = l["one_to_one"][v], maps.get(p)
+            if old is not None:
+                new = pl.concat([old, new.join(old, on="v_acct", how="anti")
+                                 .join(old.select("a_acct"), on="a_acct", how="anti")])
+            maps[p] = new
+        linked[v] = chain_present(ids, frames, sound, dict(maps))
+    flag_parts = []
+    for (a, b), (cont, _, _) in turn.items():
+        if b > LAST_SOUND_YEAR:
+            continue
+        flag_parts.append(change_flags(cont).select(
+            "account_number", rebuilt="chg_n_year_built", legal_changed="chg_legal", zoning_changed="chg_zoning",
+            lot_over_5pct=pl.col("lot_smaller") | pl.col("lot_larger"),
+            moved_over_25m=(pl.col("shift_m") > 25).fill_null(False)))
+    flags = pl.concat(flag_parts).group_by("account_number").agg(pl.all().any())
+    fl = ["rebuilt", "legal_changed", "zoning_changed", "lot_over_5pct", "moved_over_25m"]
+    f = (first.select("account_number", "group", "neighbourhood_name", *[f"ring_{l}" for l in LINES])
+         .with_columns(**{f"by_{k}": pl.col("account_number").is_in(list(s)) for k, s in linked.items()})
+         .join(flags, on="account_number", how="left").with_columns(*[pl.col(c).fill_null(False) for c in fl]))
+    parts = []
+    for line in LINES:
+        r = pl.col(f"ring_{line}").alias("ring")
+        g = f.group_by(r, "group").agg(
+            pl.len().alias(f"accounts_{sound[0]}"),
+            *[pl.col(f"by_{k}").sum().alias(f"present_by_{k}") for k in linked],
+            *[(pl.col(c) & pl.col("by_account")).sum().alias(f"{c}") for c in fl])
+        nb = (f.filter(pl.col("by_account")).group_by(r, "group", "neighbourhood_name").len()
+              .filter(pl.col("len") >= NBHD_MIN_ACCOUNTS).group_by("ring", "group").len()
+              .rename({"len": f"nbhds_{NBHD_MIN_ACCOUNTS}_plus"}))
+        g = g.join(nb, on=["ring", "group"], how="left").fill_null(0).with_columns(line=pl.lit(line))
+        reconcile(f"K1 {line}", int(g[f"accounts_{sound[0]}"].sum()), first.height)
+        parts.append(g)
+    k1 = pl.concat(parts)
+    k1 = k1.select("line", "ring", "group", *[c for c in k1.columns if c not in ("line", "ring", "group")]) \
+        .sort("line", "ring", "group")
+    rep.table("K1", "Accounts available to study, per line, ring and group",
+              f"{sound[0]} residential accounts by {sound[0]} group and ring (2015 point); 'present_by_*' counts "
+              f"accounts followed to {sound[-1]} by account number alone, then adding one-to-one links by each key "
+              "in turn, each keeping the links of the keys before it; flag columns count accounts present by account number that carry the flag in any pair; "
+              f"neighbourhoods counted by {sound[0]} name. Counts only (rule 1)", k1, total=first.height,
+              md=k1.filter(pl.col("ring").cast(pl.String).is_in(STUDY_RINGS)
+                           & pl.col("group").is_in(["res_house_like", "res_condo_unit"])))
+
+
+def spec4_checks(rep, frames, position_year):
+    """Report, never enforce, the first ring counts of docs/SPEC_event_study.md §4."""
+    res = frames[position_year].filter(pl.col("mill_class_1") == "RESIDENTIAL")
+    out = []
+    for (line, edge), (no_suite, suite, nbhds) in SPEC4_FIRST_COUNTS.items():
+        rings = ["0-400"] if edge == RING_INNER_M else ["0-400", "400-800"]
+        r = res.filter(pl.col(f"ring_{line}").cast(pl.String).is_in(rings))
+        ns = r.filter(pl.col("suite").is_null())
+        got = (ns.height, r.height - ns.height,
+               int((ns.group_by("neighbourhood_name").len()["len"] >= NBHD_MIN_ACCOUNTS).sum()))
+        out.append({"line": line, "within_m": edge, "reported": str((no_suite, suite, nbhds)),
+                    "measured": str(got), "reproduced": got == (no_suite, suite, nbhds)})
+        if got != (no_suite, suite, nbhds):
+            rep.notes.append(f"S3: {line} within {edge} m measured {got} (no suite, suite, neighbourhoods with "
+                             f"{NBHD_MIN_ACCOUNTS}+), docs/SPEC_event_study.md §4 has {(no_suite, suite, nbhds)}.")
+    return pl.DataFrame(out)
+
+
 # ---------------------------------------------------------------- tax-viz figures
 
 def taxviz_checks(rep, raw_dir, frames, c1):
@@ -1036,7 +1450,8 @@ def taxviz_checks(rep, raw_dir, frames, c1):
 
 # ---------------------------------------------------------------- run
 
-def run(raw_dir=DEFAULT_RAW, out_dir=DEFAULT_OUT, known=None):
+def run(raw_dir=DEFAULT_RAW, out_dir=DEFAULT_OUT, known=None, stations_path=DEFAULT_STATIONS,
+        position_year=POSITION_YEAR):
     raw_dir, out_dir = Path(raw_dir), Path(out_dir)
     manifest = load_manifest(raw_dir)
     years = historical_years(manifest)
@@ -1044,28 +1459,53 @@ def run(raw_dir=DEFAULT_RAW, out_dir=DEFAULT_OUT, known=None):
     log.info(json.dumps({"event": "loaded", "years": years, "rows": sum(f.height for f in frames.values())}))
     self_test_manifest(raw_dir, manifest, frames)
     known_df = self_test_known(frames, **(known or {}))
+    stations = load_stations(raw_dir, stations_path)
     log.info(json.dumps({"event": "self_tests_passed", "checks": known_df.height}))
+    anchor = anchor_points(frames, position_year)
+    frames = {y: add_rings(df, stations, anchor) for y, df in frames.items()}
 
     turn = {(a, b): turnover(frames[a], frames[b]) for a, b in pairs(years)}
     rep = Report()
     rep.block("Self-tests (spec §5)")
     rep.table("S1", "Spec §2 rows 1–5, reproduced exactly", "the years the spec measured; the run stops on a "
               "mismatch, and each year's rows and sha256 already equal the manifest", known_df)
-    for fn, args in ((block_a, (frames, fields)), (block_b, (frames, turn)), (block_c, (turn,)),
-                     (block_d, (turn,)), (block_d_shared, (frames,)), (block_e, (frames, turn)),
-                     (block_f, (frames,)), (block_g, (frames, turn))):
-        fn(rep, *args)
-        log.info(json.dumps({"event": "block_done", "block": fn.__name__}))
+    def done(name):
+        log.info(json.dumps({"event": "block_done", "block": name}))
+    block_a(rep, frames, fields); done("A")
+    block_b(rep, frames, turn); block_b_rings(rep, frames); done("B")
+    block_c(rep, turn); done("C")
+    links = block_d(rep, turn); block_d_shared(rep, frames); block_d_rings(rep, turn, links); done("D")
+    block_e(rep, frames, turn); done("E")
+    block_f(rep, frames); block_f_rings(rep, frames, position_year); done("F")
+    block_g(rep, frames, turn); done("G")
+    cur, facts = load_current(raw_dir, frames, stations, position_year)
+    block_h(rep, cur, facts, frames); done("H")
+    block_i(rep, frames, cur); done("I")
+    block_j(rep, frames, stations, position_year); done("J")
+    block_k(rep, frames, turn, links); done("K")
     rep.table("S2", "Figures reported by edmonton-tax-viz (checked, not enforced)",
               "2023, 2025 and the current roll; C1", taxviz_checks(rep, raw_dir, frames, rep.csvs["C1"]),
               section=0)
+    rep.table("S3", "First ring counts of docs/SPEC_event_study.md §4 (checked, not enforced)",
+              f"{position_year} residential accounts; (no suite, suite, neighbourhoods with "
+              f"{NBHD_MIN_ACCOUNTS}+ no-suite accounts); the spec's counts used an approximate NAIT point and "
+              "may have placed stations differently", spec4_checks(rep, frames, position_year), section=0)
+    ev = stations[0]
+    rep.table("S4", "Event stations used for the rings", "data/stations.csv; a station named in fhxi-cnhe is "
+              "the mean of its platforms", ev.select("line", "station", "origin", "downtown_edge",
+                                                     pl.col("lat").round(6), pl.col("lon").round(6)), section=0)
     stamps = sorted({manifest["slices"][str(y)]["publisher_last_modified"] for y in years})
-    header = ("# Profile of the raw assessment panel (blocks A–G)\n\n"
+    cur_stamps = "; ".join(f"{k} {manifest['slices'][k]['publisher_last_modified']}" for k in CURRENT_FILES)
+    header = ("# Profile of the raw assessment panel (blocks A–K)\n\n"
               f"Spec: `docs/SPEC_panel_profile.md`. Source: `{raw_dir.name}/` ({len(years)} years, "
-              f"{sum(f.height for f in frames.values()):,} rows; publisher stamp {' / '.join(stamps)}). "
+              f"{sum(f.height for f in frames.values()):,} rows; publisher stamp {' / '.join(stamps)}; "
+              f"current-only files: {cur_stamps}). "
               f"{', '.join(map(str, sorted(INCOMPLETE_YEARS)))} are incomplete (whole buildings missing) "
               "and are labelled where they appear. Every table reconciles (rule 2) or the run fails. "
-              "No value change is tabulated by ring (rule 1); blocks H–K are the next stage.")
+              "Tables by ring hold counts only (rule 1). Rings use straight-line distance from the "
+              f"account's {position_year} point (its own year's point without one) to the line's nearest "
+              "station; they are a count, not the study's assignment. The comparison zone is an upper bound: "
+              "Valley Line West stations are not excluded and the market-area rule is not applied.")
     rep.write(out_dir, header)
     log.info(json.dumps({"event": "wrote", "dir": str(out_dir), "tables": len(rep.csvs)}))
     return rep
@@ -1075,10 +1515,11 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--raw-dir", type=Path, default=DEFAULT_RAW)
     p.add_argument("--out-dir", type=Path, default=DEFAULT_OUT)
+    p.add_argument("--stations", type=Path, default=DEFAULT_STATIONS)
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stderr)
     try:
-        run(args.raw_dir, args.out_dir)
+        run(args.raw_dir, args.out_dir, stations_path=args.stations)
     except (ProfileError, OSError, KeyError, ValueError) as exc:
         log.error(json.dumps({"event": "failed", "error": f"{type(exc).__name__}: {exc}"}))
         return 1
