@@ -268,3 +268,16 @@
 - Rebuild the panel with `.venv/bin/python -m src.build_panel` (~25 s, ~6 GB RAM). Check `free -g` first.
 - Rebuild the profile with `.venv/bin/python -m src.profile_panel --out-dir output/profile` (~11 GB RAM).
 - Push with a bare `git push`. PRs: `gh pr create --body-file <file>`.
+
+### S15 addendum (after the review; supersedes the In Progress and Next Steps items above)
+- **The review came back with 1 important finding and 3 nits.** The important one: the uniqueness-only legal rule linked splits.
+  - **The owner chose D3's rule:** the pair must also be one-to-one once address matches count.
+  - Commit `ab1659f`: 52 links in 2012–2023, equal to D3 pair by pair, plus 5 in 2023–25. 456,221 panel accounts.
+  - New tests: `test_a_split_whose_sibling_shares_the_address_does_not_link` (mutated red) and `test_a_candidate_already_in_one_series_is_not_counted_as_refused`.
+  - Spec §2.1, spec §9, `DATA.md` and the link-key `DECISIONS.md` row are updated.
+  - `group_changed` on vacant lots that get a year built is kept, with the reason in spec §9.
+- 310 passed, 1 skipped; every check exited 0. The panel was rebuilt after the fix.
+- **PR #28 is open** (`feat/build-panel` → `master`) and waits for the owner. Its body opens with the Sync line for `docs/SPEC_panel_linker.md` and `data/DATA.md`.
+- **Next:**
+  1. Check PR #28 and its CI. After the merge, run `git merge-base --is-ancestor ab1659f origin/master` (or test the landed SHA), then remind the owner to press Sync.
+  2. Then T-15 and T-16. The remaining items of §4 above still stand.
