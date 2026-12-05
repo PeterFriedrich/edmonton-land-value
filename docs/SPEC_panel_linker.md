@@ -1,6 +1,6 @@
 # SPEC: the panel linker (`src/build_panel.py`)
 
-Written 2026-12-05 (S13). **Status: approved by the owner 2026-12-05, all eight §8 choices as recommended (T-3 closed); the rows owed in §6 are written.** It decides the items in `docs/SPEC_panel_profile.md` §6 from the profile report (`output/profile/profile_report.md`, run 2026-12-05) and the facts in `data/DATA.md`. Table IDs (B5, D3, K1, …) refer to that report. The owner's choices are listed in §8.
+Written 2026-12-05 (S13). **Status: approved by the owner 2026-12-05, all eight §8 choices as recommended (T-3 closed); the rows owed in §6 are written. Built as `src/build_panel.py` (T-4, 2026-12-05); §9 records the first run.** It decides the items in `docs/SPEC_panel_profile.md` §6 from the profile report (`output/profile/profile_report.md`, run 2026-12-05) and the facts in `data/DATA.md`. Table IDs (B5, D3, K1, …) refer to that report. The owner's choices are listed in §8.
 
 **Read this before** building or changing the linker, and before writing the event-study plan (T-7), which reads its output.
 
@@ -15,7 +15,7 @@ Each was a recommendation; §8 lists the alternatives, and the owner chose every
 ### 2.1 Link keys: account number, then one-to-one identical legal description. No address or position links.
 
 - **The account number carries almost the whole panel.** Of 2012 residential accounts, 98.6% of house-like and 98.2% of condo units are present every year to 2023 under the same number (B4). Following 2012 residential accounts to 2023, every other key together adds 1,742 to the 308,402 followed by account number (K1).
-- **An identical legal description is a renumbering.** Only one-to-one cases between consecutive rolls are linked: one account vanishes, one appears, and nothing else shares the key. Legal descriptions of continuing accounts are 99.98–100% stable (E4), and 52 such cases exist in the 11 complete pairs (D3). They are few but clean.
+- **An identical legal description is a renumbering.** Only one-to-one cases between consecutive rolls are linked: one account vanishes, one appears, and nothing else shares the key. The pair must also be one-to-one once address matches are counted (D3's view; the owner chose this 2026-12-05 after review): a split whose sibling shares the address ends its series (§2.3). Legal descriptions of continuing accounts are 99.98–100% stable (E4), and 52 such cases exist in the 11 complete pairs (D3). They are few but clean.
 - **An address match is not the same property.** A replat keeps addresses and redraws lots (`data/DATA.md`, plan 1425542). Measured for this plan (S13, a scratch script, not in the repo): the 2,629 one-to-one address-only matches between consecutive rolls in 2012–2023 kept both `year_built` and a lot size within 5% in only 187 cases (7%); for house-like, 79 of 1,301.
 - **Position alone is not a link.** Within 25 m it finds 36 of the 52 legal-description renumberings, but it proposes 3,302 links, and against links confirmed by legal description or address its precision is about 0.62 at every radius (D3). Every condo and accessory unit shares its exact point with another account (D4).
 - **Convention:** repeat-sales indexes (Case–Shiller style) pair sales of the same unchanged property and drop pairs whose property changed. Here the changed ones are flagged, not dropped, because `docs/SPEC_event_study.md` §4 asks for every estimate with and without them. (The Case–Shiller practice is from memory, not re-read for this plan.)
@@ -117,3 +117,11 @@ The profile peaked at 10.4 GiB and took 34 s. The linker works one pair of rolls
 6. **Current roll:** by account number only (recommended); or also by one-to-one legal description.
 7. **2024–25:** kept with `roll_incomplete`, with change flags on 2012–2023 only (recommended); or left out of the panel.
 8. **Outputs:** the five files in §4 (recommended).
+
+## 9. First run (2026-12-05)
+
+- Exit 0 in 24 s, peak RSS 5.6 GiB. Every roll's rows equal the manifest, and every pair reconciles. Outputs: `panel` 5,941,764 rows (32 MB), `accounts` 456,221 (3.8 MB), `lineage` 140,440 (0.4 MB), `renames` 41.
+- **Legal-description links: 57, of which 52 are in the 11 complete pairs, equal to D3 pair by pair.** The first build used the uniqueness rule alone and made 70 (75 in all). Code review showed the 18 extra were splits: mostly split-lot infill, where Lot 22A and Lot 22B share a street address. The owner chose D3's rule, now in §2.1. No candidate was refused for a shared roll.
+- **Residential 2012 accounts present in every roll to 2023: 308,410.** K1 gives 308,402 by account number and 308,414 with its looser legal-only links.
+- **`group_changed` is not a change flag of the null-to-value kind.** A vacant candidate is defined by a null `year_built`, so 36,525 of the 39,656 vacant candidates that change group turn house-like when a year is filled in. That is a vacant lot being built, a real change of group; `year_built_changed` stays false.
+- **Gaps:** 38 accounts return within 2012–2025, as in B3. Another 2,454 return only in the current roll, after being absent from 2025 (the missing buildings).

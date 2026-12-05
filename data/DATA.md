@@ -75,6 +75,12 @@ while the guard stays green.
 - **Dataset id:** `dkk9-cj3x`. Fields include `zoning, lot_size, total_gross_area, year_built, neighbourhood_id, ward`, lat/lon. Current year only. This is the only open floor-area source, needed for a residual land estimate.
 - **Retrieved 2026-12-04:** 439,806 rows, publisher `Last-Modified: Mon, 23 Nov 2026 10:07:42 GMT`. Also has `legal_description`, `suite`, `house_number`, `street_name`, `garage`. **It matches the current roll one to one:** the same 439,806 account numbers, each once, with identical latitude and longitude text (profile H1). So the current roll gets its legal description, zoning, lot size and year built by account number.
 
+### Linked panel (built by `src/build_panel.py`, gitignored)
+- **Where:** `data/processed/` (`panel`, `accounts`, `lineage`, `renames` parquet files, plus `build_report.md`). Rules: `docs/SPEC_panel_linker.md`. Rebuild: `.venv/bin/python -m src.build_panel` (~25 s, ~6 GB RAM).
+- **Keys:** `panel_id` is the account's first account number; `roll` is `2012`–`2025` or `current` (text, sorts in roll order). `position_year`, `group_year` and every `<flag>_roll` hold a roll in the same form, so they can be `current`.
+- **Numbers (first run, 2026-12-05):** 5,941,764 panel rows over 456,221 panel accounts; 57 legal-description links (52 in 2012–2023, as D3); 140,440 lineage rows. 2,454 accounts absent from 2025 return in the current roll (`gap_roll = current`).
+- **Quirk:** `group_changed` fires on 39,656 vacant candidates; 36,525 of them become `res_house_like` (a vacant lot gaining a `year_built`), which is a real change, not a defect.
+
 ### Capital Projects
 - **Dataset ids:** `552h-hjwj` (attributes), `xw7u-7mr6` (points), `nmn5-5yzc` (lines). Fields: `asset_type, project_name, current_phase, approved_budget_m, forecasted_budget, approved_profile_schedule, forecasted_completion_date, ward, neighbourhood`, lat/lon. Despite its name, `approved_budget_m` holds dollars (e.g. 5923095). **Not checked:** whether completed projects stay in the dataset.
 
