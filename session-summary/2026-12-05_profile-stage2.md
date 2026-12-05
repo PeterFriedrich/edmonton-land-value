@@ -281,3 +281,60 @@
 - **Next:**
   1. Check PR #28 and its CI. After the merge, run `git merge-base --is-ancestor ab1659f origin/master` (or test the landed SHA), then remind the owner to press Sync.
   2. Then T-15 and T-16. The remaining items of §4 above still stand.
+
+---
+
+# 2026-12-05 (S16): NAIT point pinned (T-15, PR #29 merged); T-16 searched, not built
+
+## 0. Session Metadata
+- **Model:** Opus 5.5 (`claude-opus-5-5`); no model switch.
+- **Effort:** `high` (checked with `echo "$CLAUDE_EFFORT"`).
+- **Date / session #:** 2026-12-05, S16. S15, S14, S13 and S12 are above in this file.
+
+## 1. Goal
+- **Project:** estimate how much city investments and major events contributed to Edmonton assessed values, on an interactive map.
+- **This session:** T-15 (a City-sourced NAIT station point), then start T-16 (Valley Line West and Capital Line south stations for the comparison zone).
+
+## 2. Current State
+### ✅ Completed
+- **No open GitHub issues** at session start. PR #28 (panel linker) had merged as `295f7fc`; `b9626d6` confirmed on `origin/master`; local `master` fast-forwarded.
+- **T-15 closed. PR #29 `data/nait-point` MERGED 2026-12-05T14:06Z** (merge `371a4e8`); `6b5c5de` confirmed on `origin/master` with `merge-base --is-ancestor`.
+  - `data/stations.csv`: NAIT is now stop `1116` "NAIT Station", **53.566013, −113.506136**, from ETS's own GTFS feed (`gtfs.edmonton.ca`, `feed_version` 231214_0905, valid 2023-12-14 to 2024-02-03). Read from OpenMobilityData's archive copy (`openmobilitydata-data.s3.us-west-1.amazonaws.com/public/feeds/edmonton-transit-system/27/20231215/gtfs.zip`, sha256 `0dc467266070781d2ff4704ac25c05b0b67c93eec31c1e04aa70ae556ac0e3cb`).
+  - Evidence: the 2021-11-25 snapshot has the same point; it is 8 m from the `8r95-rjy4` track. The 2016-06-03 snapshot has 53.566677, −113.504181 (149 m away, 82 m off the track), taken as an early rough point. The 2019-06-01 snapshot has no LRT stops at all. The old approximate point was 126 m east.
+  - **Profile re-run** (exit 0, 43 s, peak RSS 10.4 GiB); `output/profile/` replaced with the new run. Only Metro Line ring figures moved; no Valley Line SE figure changed. S3 Metro within 400 m no-suite 189 → 127, within 800 m 909 → 842; K1/B5 0–400 m house-like 139 → 81; J1 7,427 → 7,228 (no 2015 point 643 → 632); 400–800 m persistence 0.898 (1,107) → 0.902 (1,102); linker-spec `rebuilt` shares 6.9%/7.8% → 5.0%/8.1%.
+  - Docs updated with those figures: `data/DATA.md` (stage-2 bullets and a new "NAIT point (T-15)" bullet), `docs/SPEC_event_study.md` §4 limits note, `docs/SPEC_panel_linker.md` lines 50 and 75. The 2026-11-14 `DECISIONS.md` row ("about 1,000") was left alone (append-only).
+  - Verified before commit with `&&`: 310 passed, 1 skipped; every `scripts/check_*.py` exited 0.
+- **T-16 searched, nothing built.** Branch `data/vlw-stations`, commit `b480060` (pushed, PR opened with this handoff), adds to T-16 in `TODO.md` the list of datasets already searched.
+
+### ⚠️ In Progress
+- **T-16: no source found yet** for Valley Line West or Capital Line south stop locations or dates. Searched with no hit: `fhxi-cnhe`; current GTFS stops `4vt2-8zrq` (only open lines; VLW is not open); `8r95-rjy4`; capital-projects geometry `xw7u-7mr6` (188 rows) and `nmn5-5yzc` (159 rows), with no LRT rows; the open-data-search MCP for "Valley Line West", "future LRT stations", "Capital Line South extension".
+
+### ❌ Blocking Issues
+- None. **The owner still owes a Sync** in the claude.ai Project for PR #29's files: `data/DATA.md`, `docs/SPEC_event_study.md`, `docs/SPEC_panel_linker.md` (told at the PR; not confirmed done).
+
+## 3. Technical Learnings
+- **Old ETS GTFS feeds:** the Mobility Database catalogue `https://files.mobilitydatabase.org/feeds_v2.csv` lists ETS as `mdb-714` (current) and `tfs-27` (OpenMobilityData archive). Snapshots are at `.../public/feeds/edmonton-transit-system/27/<YYYYMMDD>/gtfs.zip`. The bucket refuses listing (403) and transitfeeds.com is behind Cloudflare (403); snapshot dates come from Wayback copies of `transitfeeds.com/p/edmonton-transit-system/27` (e.g. `web.archive.org/web/2017.../...`). Dates seen: 2016-06-03…08-26, 2019-02-28…07-05, 2021-10-12…11-25, 2023-12-15. The Mobility Database API needs a token.
+- **Current GTFS quirk:** `4vt2-8zrq` access points `E162`/`E164` ("NAIT Blatchford Station East/West Access") still carry the old temporary station's coordinates, ~220 m from today's platforms `11163`/`11164`. Recorded in `DATA.md`; no `DATA_ISSUES.md` row (it breaks nothing here).
+- `8r95-rjy4` (tracks) was last modified 2024-02-06 and already includes the Blatchford extension; it has 3 MultiLineStrings (Metro, Capital, Valley Line = SE only).
+- **civic-docs-index has Metro Line reports** (all `not_acquired`): CR_5457 "Metro Line LRT NAIT to Blatchford" (2018-03-21, docs 13967–13970), CR_5350/CR_5428 Metro Line updates, Bylaw 18880. Search with `~/civic-docs-index/bin/search "<words>" --titles-only`.
+- **Sandbox:** `gh pr create` fails with "gh auth login" when the same command also writes a heredoc; write the body file in one call, then run `gh pr create --body-file` bare. `git checkout master && git merge …; ls .bash_profile …` was denied again; plain `git switch -q master && git merge --ff-only -q origin/master` ran.
+- The profile's row order is still non-deterministic (C3 rename order and several CSVs), so compare profile runs with sorted diffs.
+
+## 4. Next Steps (prioritized)
+1. **Remind the owner to press Sync** in the claude.ai Project, if not done:
+   - `data/DATA.md`
+   - `docs/SPEC_event_study.md`
+   - `docs/SPEC_panel_linker.md`
+2. **T-16:** branch fresh from `origin/master`. Find Valley Line West stop names and locations and its construction-start date, then the Capital Line south extension's stops and dates:
+   - City project pages (curl with a browser User-Agent and certifi's bundle, as `data/DATA.md` sources note; web-fetch gets 502);
+   - council reports via `civic-docs-index` (titles search; request text from the `civic-docs-index` session by DocumentId);
+   - stops in `data/stations.csv` need a new `line` value; check what `load_stations()` and the profile do with a third line before adding rows (it may make the profile treat it as a study line). Dates go in `data/events.csv`, which needs a new `subject` value in `src/events.py`: a data-contract change, so propose it first.
+3. Then T-6 (gates). Still open: the template update (`12893bf...7c43fbf`, 12 files, not evaluated); `docs/DATA_ISSUES.md` rows marked NOT SENT; a source for the current roll's assessment year; the profile's non-deterministic row order.
+4. **Housekeeping:** delete local branches `docs/handoff-s13`, `docs/handoff-s14`, `feat/build-panel`, `data/nait-point` (all merged). Scratch `$TMPDIR/t15/` (~55 MB of GTFS zips and a profile run) can be deleted.
+
+## 5. Restoration Procedure
+- `cd ~/edmonton-land-value`; run `gh issue list --state open` as a bare call; `git fetch origin`.
+- Branch fresh: `git switch -c <name> --no-track origin/master`. Push with a bare `git push -u origin <name>`. PRs: write the body file first, then a bare `gh pr create --body-file <file>`.
+- Tests: `.venv/bin/python -m pytest tests -q` should give 310 passed, 1 skipped.
+- Profile: check `free -g` (~11 GB needed) and `/proc/loadavg`, then `.venv/bin/python -m src.profile_panel --out-dir output/profile` (~43 s). Panel: `.venv/bin/python -m src.build_panel` (~25 s, ~6 GB).
+- Disk: 6.1 GB free on 2026-12-05.
