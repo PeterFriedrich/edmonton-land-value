@@ -1,6 +1,6 @@
 # SPEC: the panel linker (`src/build_panel.py`)
 
-Written 2026-12-05 (S13). **Status: proposed, waiting for the owner's approval (T-3).** It decides the items in `docs/SPEC_panel_profile.md` §6 from the profile report (`output/profile/profile_report.md`, run 2026-12-05) and the facts in `data/DATA.md`. Table IDs (B5, D3, K1, …) refer to that report. The owner's choices are listed in §8.
+Written 2026-12-05 (S13). **Status: approved by the owner 2026-12-05, all eight §8 choices as recommended (T-3 closed); the rows owed in §6 are written.** It decides the items in `docs/SPEC_panel_profile.md` §6 from the profile report (`output/profile/profile_report.md`, run 2026-12-05) and the facts in `data/DATA.md`. Table IDs (B5, D3, K1, …) refer to that report. The owner's choices are listed in §8.
 
 **Read this before** building or changing the linker, and before writing the event-study plan (T-7), which reads its output.
 
@@ -10,7 +10,7 @@ It reads the downloader's parquet files (`data/raw/`, 2012–2025 plus the curre
 
 ## 2. Decisions, with the evidence
 
-Each is a recommendation; §8 lists the alternatives.
+Each was a recommendation; §8 lists the alternatives, and the owner chose every recommendation.
 
 ### 2.1 Link keys: account number, then one-to-one identical legal description. No address or position links.
 

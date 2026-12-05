@@ -44,3 +44,5 @@ by header name, and any table with a `Status` column is part of the index.
 
 | ID | Assumption | Status | If wrong (rough size) | Evidence and test |
 |----|------------|--------|-----------------------|-------------------|
+| A-1 | Bare-land condo units, which the City values with its house model, are few enough inside the panel's condo group not to move a condo estimate. No field identifies them, and position cannot find them. | UNVERIFIED | Unknown: could bias the condo group's level and trend wherever bare-land condos cluster | `docs/SPEC_panel_linker.md` §2.4; `data/DATA.md` (property groups); `property_group()` in `src/profile_panel.py` |
+| A-2 | A `Unit` account assessed under $50,000 is a parking or storage unit, not a dwelling, and any other `Unit` account is a condo unit. | UNVERIFIED | Small to moderate: misclassified units move between the condo group and the accessory class, and `group_changed` fires when a value crosses the line | `docs/SPEC_panel_linker.md` §2.4; `docs/SPEC_panel_profile.md` block F; `ACCESSORY_MAX_VALUE` in `src/profile_panel.py` |

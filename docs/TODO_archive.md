@@ -8,6 +8,8 @@ Items are verbatim as they were closed, newest-moved first in the order they app
 
 ---
 
+- [x] **T-3. Write the linker plan** from the profile report (stages 1 and 2), deciding the items in `docs/SPEC_panel_profile.md` §6 (link-key order, position tolerance, splits and rebuilds, property-group rule, fixed position, current-roll join, 2024–25). Proposed 2026-12-05 in `docs/SPEC_panel_linker.md`; its §8 lists the owner's choices. Done when: the owner has approved or changed the plan. Approved 2026-12-05: all eight §8 choices as recommended; `docs/DECISIONS.md` rows and `docs/ASSUMPTIONS.md` A-1, A-2 written.
+
 - [x] **T-2. Profile the raw panel, stage 1**, following `docs/SPEC_panel_profile.md` (blocks A–G, the two rules, the self-tests). Built on `feat/profile-panel` (`src/profile_panel.py`, tests in `tests/test_profile_panel.py`); findings are in `data/DATA.md` and `docs/DATA_ISSUES.md`. Done when: the PR is merged. **Closed 2026-12-05:** PR #18 merged 2026-12-02; the code-review fixes landed in PR #20.
 
 - [x] **T-14. Profile the raw panel, stage 2:** the ring counts in blocks B, D and F, and blocks H–K. Needs station points from `fhxi-cnhe`, a hand-kept NAIT point (`fhxi-cnhe` has none) and a download of `dkk9-cj3x`. Done when: the report has H–K and the ring counts, its self-tests pass, and new facts are in `data/DATA.md`. **Closed 2026-12-05:** the report has 54 tables (blocks A–K, ring counts in B5, D7 and F8, self-tests S1–S4); the run passes its self-tests; stage-2 facts are in `data/DATA.md`. NAIT is an approximate point (T-15), the comparison zone is an upper bound (T-16), and spec §4's first ring counts are not reproduced because they were measured without the downtown-edge drop (`data/DATA.md`).
