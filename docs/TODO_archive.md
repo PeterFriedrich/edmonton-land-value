@@ -8,6 +8,8 @@ Items are verbatim as they were closed, newest-moved first in the order they app
 
 ---
 
+- [x] **T-4. Panel linker, `src/build_panel.py`,** to `docs/SPEC_panel_linker.md` (approved 2026-12-05). Write the §5 guards first and break each on purpose; check `df -h /` before the first run. When the guards exist, replace `[unverifiable]` on the 2026-12-05 `docs/DECISIONS.md` rows with their test names.
+
 - [x] **T-3. Write the linker plan** from the profile report (stages 1 and 2), deciding the items in `docs/SPEC_panel_profile.md` §6 (link-key order, position tolerance, splits and rebuilds, property-group rule, fixed position, current-roll join, 2024–25). Proposed 2026-12-05 in `docs/SPEC_panel_linker.md`; its §8 lists the owner's choices. Done when: the owner has approved or changed the plan. Approved 2026-12-05: all eight §8 choices as recommended; `docs/DECISIONS.md` rows and `docs/ASSUMPTIONS.md` A-1, A-2 written.
 
 - [x] **T-2. Profile the raw panel, stage 1**, following `docs/SPEC_panel_profile.md` (blocks A–G, the two rules, the self-tests). Built on `feat/profile-panel` (`src/profile_panel.py`, tests in `tests/test_profile_panel.py`); findings are in `data/DATA.md` and `docs/DATA_ISSUES.md`. Done when: the PR is merged. **Closed 2026-12-05:** PR #18 merged 2026-12-02; the code-review fixes landed in PR #20.

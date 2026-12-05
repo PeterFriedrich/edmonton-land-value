@@ -71,6 +71,7 @@ WORKING_RADIUS_M = 25
 # A pair of years where at least this share of continuing accounts moved is a
 # re-centroiding, not single moves.
 RECENTROID_SHARE = 0.5
+RENAME_SHARE = 0.9
 # Spec block F: parking and storage units.
 ACCESSORY_MAX_VALUE = 50_000
 # A bare-land condo unit is a house (spec block F): a `Unit` account alone at its
@@ -525,6 +526,17 @@ def change_flags(cont):
     )
 
 
+def neighbourhood_renames(cont):
+    """(continuing accounts whose name changed, renames). A rename moves at least 90% of a
+    neighbourhood's continuing accounts to one new name (C3); ``len`` is the accounts moved."""
+    nm = cont.filter(~pl.col("neighbourhood_name").eq_missing(pl.col("neighbourhood_name_t")))
+    sizes = cont.group_by("neighbourhood_name").len().rename({"len": "old_accounts"})
+    moves = (nm.group_by("neighbourhood_name", "neighbourhood_name_t").len()
+             .join(sizes, on="neighbourhood_name", how="left")
+             .with_columns(share=(pl.col("len") / pl.col("old_accounts")).round(4)))
+    return nm, moves.filter(pl.col("share") >= RENAME_SHARE)
+
+
 def block_c(rep, turn):
     rep.block("C. Is a continuing account the same property?")
     shift, chg, chg_grp, renames, values, val_grp, combos, reuse = [], [], [], [], [], [], [], []
@@ -555,14 +567,8 @@ def block_c(rep, turn):
         reconcile(f"C2 {lab}", int(gg["continuing"].sum()), c.height)
         chg_grp.append(gg.with_columns(pair=pl.lit(lab)))
 
-        # A rename moves (nearly) every account of a neighbourhood to one new name.
-        nm = c.filter(pl.col("chg_neighbourhood_name"))
+        nm, ren = neighbourhood_renames(c)
         if nm.height:
-            sizes = c.group_by("neighbourhood_name").len().rename({"len": "old_accounts"})
-            moves = (nm.group_by("neighbourhood_name", "neighbourhood_name_t").len()
-                     .join(sizes, on="neighbourhood_name", how="left")
-                     .with_columns(share=(pl.col("len") / pl.col("old_accounts")).round(4)))
-            ren = moves.filter(pl.col("share") >= 0.9)
             renames.append({"pair": lab, "changed": nm.height, "renames": ren.height,
                             "accounts_in_renames": int(ren["len"].sum()),
                             "single_changes": nm.height - int(ren["len"].sum()),
@@ -1210,6 +1216,12 @@ def block_f_rings(rep, frames, position_year):
 
 
 def load_current(raw_dir, frames, stations, position_year):
+    """The current roll typed like a year, with rings. Returns (frame, H1 facts)."""
+    t, facts = current_typed(raw_dir)
+    return add_rings(t, stations, anchor_points(frames, position_year)), facts
+
+
+def current_typed(raw_dir):
     """The current roll typed like a year, with legal description, zoning, lot size and year built
     from dkk9-cj3x. Returns (frame, H1 facts)."""
     cur = pl.read_parquet(Path(raw_dir) / "current_roll.parquet").drop("point_location", ":id")
@@ -1229,7 +1241,7 @@ def load_current(raw_dir, frames, stations, position_year):
               .join(uniq.drop("latitude", "longitude"), on="account_number", how="left")
               .with_columns(assessment_year=pl.lit(None, dtype=pl.String)))
     reconcile("current roll rows after the dkk9-cj3x join", t.height, cur.height)
-    return add_rings(t, stations, anchor_points(frames, position_year)), facts
+    return t, facts
 
 
 def match_current(cur, year_df):

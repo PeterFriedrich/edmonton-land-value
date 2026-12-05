@@ -1,6 +1,6 @@
 # SPEC: the panel linker (`src/build_panel.py`)
 
-Written 2026-12-05 (S13). **Status: approved by the owner 2026-12-05, all eight §8 choices as recommended (T-3 closed); the rows owed in §6 are written.** It decides the items in `docs/SPEC_panel_profile.md` §6 from the profile report (`output/profile/profile_report.md`, run 2026-12-05) and the facts in `data/DATA.md`. Table IDs (B5, D3, K1, …) refer to that report. The owner's choices are listed in §8.
+Written 2026-12-05 (S13). **Status: approved by the owner 2026-12-05, all eight §8 choices as recommended (T-3 closed); the rows owed in §6 are written. Built as `src/build_panel.py` (T-4, 2026-12-05); §9 records the first run.** It decides the items in `docs/SPEC_panel_profile.md` §6 from the profile report (`output/profile/profile_report.md`, run 2026-12-05) and the facts in `data/DATA.md`. Table IDs (B5, D3, K1, …) refer to that report. The owner's choices are listed in §8.
 
 **Read this before** building or changing the linker, and before writing the event-study plan (T-7), which reads its output.
 
@@ -117,3 +117,10 @@ The profile peaked at 10.4 GiB and took 34 s. The linker works one pair of rolls
 6. **Current roll:** by account number only (recommended); or also by one-to-one legal description.
 7. **2024–25:** kept with `roll_incomplete`, with change flags on 2012–2023 only (recommended); or left out of the panel.
 8. **Outputs:** the five files in §4 (recommended).
+
+## 9. First run (2026-12-05)
+
+- Exit 0 in 24 s, peak RSS 5.6 GiB. Every roll's rows equal the manifest, and every pair reconciles. Outputs: `panel` 5,941,764 rows (32 MB), `accounts` 456,203 (3.8 MB), `lineage` 140,440 (0.4 MB), `renames` 41.
+- **Legal-description links: 75, of which 70 are in the 11 complete pairs, not D3's 52.** The rule built is §2.1's: the description appears exactly once in each whole roll, on a vanished and an appeared account. D3's 52 also required that no *address* join either account to another vanished or appeared one. The 18 extra links are mostly split-lot infill: Lot 22A and Lot 22B share a street address, and each half-lot keeps its own description across a renumbering. No candidate was refused for a shared roll.
+- **Residential 2012 accounts present in every roll to 2023: 308,414,** the profile's K1 figure with legal-description links included.
+- **Gaps:** 38 accounts return within 2012–2025, as in B3. Another 2,454 return only in the current roll, after being absent from 2025 (the missing buildings).

@@ -27,7 +27,6 @@ the lines that pass.
 
 ### v1: the Metro Line study (in order)
 - [ ] **T-1. Build neighbourhood-to-market-area membership** (nine assessment market areas plus the River Valley submarket). The boundaries are map images in the appendix of `2026_RES_Improved.pdf`; no open dataset was found. Needed for the same-market-area comparison rule in `docs/SPEC_event_study.md` §5. Also look again for the 2012–2022 methodology guides, which §3A could not find. Done when: a hand-kept table with its source page exists, or the owner drops the rule.
-- [ ] **T-4. Panel linker, `src/build_panel.py`,** to `docs/SPEC_panel_linker.md` (approved 2026-12-05). Write the §5 guards first and break each on purpose; check `df -h /` before the first run. When the guards exist, replace `[unverifiable]` on the 2026-12-05 `docs/DECISIONS.md` rows with their test names.
 - [ ] **T-5. Find the event dates and sources still missing** (`data/events.csv`; edit the row, never a doc). Each from a primary source: the day of the March 2013 federal announcement (`vlse_p3_canada_fund`); the provincial release for 2014-03-11 (`vlse_alberta_commitment`); financial close (`vlse_financial_close` rests on company releases); the Valley Line SE corridor and concept-plan approvals and the phased airport-closure decision (all before June 2011, where the council-minutes dataset begins; no rows yet); when Metro Line speed restrictions ended for good; which neighbourhoods the Airport Protection Overlay covered. Also record the URLs for the three Government of Canada releases (2012-11-16, March 2013, 2016-04-22) and the CTV report, read in S4 without one. The City's Valley Line booklet (August 2016, page images) likely holds the early history and needs a PDF renderer this box lacks. Done when: each is a row or a corrected row, or recorded as not findable.
 - [ ] **T-15. Pin the Metro Line's NAIT station point from a City source.** The profile uses the approximate point in `docs/SPEC_event_study.md` §4 (53.5657, −113.5043), labelled approximate in `data/stations.csv`; `fhxi-cnhe` has no NAIT entry. The temporary NAIT station ran 2015-09-06 to 2024-01-20 and then moved about 200 m. Done when: the row in `data/stations.csv` cites a City source (track geometry `8r95-rjy4`, a station page or a council report), before T-6.
 - [ ] **T-16. Valley Line West station points and dates, for the comparison zone.** The profile's comparison zone (1.6–5 km) is an upper bound: it excludes no Valley Line West station area and does not apply the market-area rule (T-1). Also check whether the Capital Line south extension's stations fall in either line's comparison zone. Done when: the stations are in `data/stations.csv` or another hand-kept table with sources, and their dates in `data/events.csv`, before T-6.
@@ -47,6 +46,8 @@ the lines that pass.
 ## Done
 
 Closed items moved out of `## Open work` live in **`docs/TODO_archive.md`** — one line each below, reasoning there.
+
+- [x] **T-4. Panel linker, `src/build_panel.py`,** — 2026-12-05 · `docs/TODO_archive.md`
 
 - [x] **T-3. Write the linker plan** — 2026-12-05 · `docs/TODO_archive.md`
 
