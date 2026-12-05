@@ -99,6 +99,8 @@ Distance is straight-line from the account point to the nearest station on the l
 | 800–1,600 m | Not in the comparison group. Estimated as its own "spillover" ring, because Qiu & Tong report effects beyond the treated zone. |
 | Comparison | Residential accounts of the same group, 1.6–5 km from the line's stations, and more than 1.6 km from any LRT station that was open or under construction during 2012–2023. Not downtown. **In the same assessment market area and submarket as the treated accounts they are compared with** (§3A), so both sides are valued by the same model with the same time adjustment. |
 
+The other stations are every `fhxi-cnhe` station plus Valley Line West (construction from 2021) and Capital Line South Phase 1 (early works from 2022), hand-kept in `data/stations.csv` (T-16, `data/DATA.md` §LRT).
+
 Comparison accounts are weighted so that their mix of 2012 value band and year-built band matches the treated ring's. Matching is on levels in 2012 only, never on the trend, so the before-years stay a fair test.
 
 Market-area boundaries are published only as map images in the guides' appendix; no open dataset was found. Until neighbourhood-to-market-area membership is built, the same-market-area rule cannot be applied.
