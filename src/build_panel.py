@@ -93,13 +93,23 @@ def load_rolls(raw_dir):
 # ---------------------------------------------------------------- links and lineage
 
 def legal_links(prev, cur, van, app):
-    """One-to-one renumberings between consecutive year rolls: the legal description appears exactly
-    once in each whole roll, on an account that vanished and one that appeared (spec §2.1)."""
+    """One-to-one renumberings between consecutive year rolls (spec §2.1). The legal description
+    appears exactly once in each whole roll, on an account that vanished and one that appeared, and
+    both sit in a one-to-one component once address matches are counted too (D3's view): a split
+    whose sibling shares the address ends its series."""
     def once(df):
         return df.filter(pl.col("legal_kind") != "none").group_by("legal").len().filter(pl.col("len") == 1)
     v = van.join(once(prev), on="legal", how="semi").select(v_acct="account_number", legal="legal")
     a = app.join(once(cur), on="legal", how="semi").select(a_acct="account_number", legal="legal")
-    return v.join(a, on="legal").select("v_acct", "a_acct")
+    cand = v.join(a, on="legal").select("v_acct", "a_acct")
+    if not cand.height:
+        return cand
+    known = pl.col("legal_kind") != "none"
+    edges = pl.concat([pp.key_edges(van.filter(known), app.filter(known), "legal"),
+                       pp.key_edges(van, app, "address")]).unique()
+    cls_v, cls_a = pp.classify(van["account_number"].to_list(), app["account_number"].to_list(), edges.rows())
+    return cand.filter(pl.col("v_acct").replace_strict(cls_v, default=None) == "one_to_one",
+                       pl.col("a_acct").replace_strict(cls_a, default=None) == "one_to_one")
 
 
 def lineage_edges(van, app):
@@ -150,8 +160,11 @@ class _Ids:
         return r
 
     def link(self, v, a):
+        """True when linked; False when the two series share a roll; None when already one series."""
         rv, ra = self._root(v), self._root(a)
-        if rv == ra or self.rolls[rv] & self.rolls[ra]:
+        if rv == ra:
+            return None
+        if self.rolls[rv] & self.rolls[ra]:
             return False
         merged = self.rolls[rv] | self.rolls[ra]
         self.uf.union(v, a)
@@ -196,14 +209,19 @@ def link(frames):
     for acct, rk in presence_df.filter(pl.col("account_number").is_in(pl.Series(list(involved), dtype=pl.String).implode())).iter_rows():
         pres.setdefault(acct, set()).add(rk)
     ids = _Ids(pres)
-    accepted = [(v, a) for v, a in cands.select("v_acct", "a_acct").iter_rows() if ids.link(v, a)]
-    acc = pl.DataFrame(accepted, schema={"v_acct": pl.String, "a_acct": pl.String}, orient="row")
+    outcome = [(v, a, ids.link(v, a)) for v, a in cands.select("v_acct", "a_acct").iter_rows()]
+    acc = pl.DataFrame([(v, a) for v, a, ok in outcome if ok],
+                       schema={"v_acct": pl.String, "a_acct": pl.String}, orient="row")
+    same = pl.DataFrame([(v, a) for v, a, ok in outcome if ok is None],
+                        schema={"v_acct": pl.String, "a_acct": pl.String}, orient="row")
     lin = []
     for (a, b, van, app), r in zip(lineage, recon):
-        ok = acc.join(cands.filter((pl.col("roll_from") == a) & (pl.col("roll_to") == b))
-                      .select("v_acct", "a_acct"), on=["v_acct", "a_acct"], how="semi")
+        here = cands.filter((pl.col("roll_from") == a) & (pl.col("roll_to") == b)).select("v_acct", "a_acct")
+        ok = acc.join(here, on=["v_acct", "a_acct"], how="semi")
+        already = same.join(here, on=["v_acct", "a_acct"], how="semi").height
         r["legal_links"] = ok.height
-        r["legal_refused_shared_roll"] = r["legal_candidates"] - ok.height
+        r["legal_already_one_series"] = already
+        r["legal_refused_shared_roll"] = r["legal_candidates"] - ok.height - already
         lin.append(lineage_rows(a, b, van, app, ok))
     return (ids.panel_ids(), pl.concat(lin).sort("pair", "side", "account_number"),
             pl.concat(renames).sort("pair", "old_name", "new_name"), pl.DataFrame(recon))
@@ -322,7 +340,7 @@ def build_report(rolls, manifest, panel, accounts, lineage, renames, recon, fact
            "## Rows per roll against the manifest", "", pp.md_table(rows, 30), "",
            "## Reconciliation per pair", "",
            "continuing + vanished = last roll, continuing + appeared = this roll (checked; the run "
-           "stops otherwise). A legal candidate is refused when its two series share a roll.", "",
+           "stops otherwise). A legal candidate is refused when its two series share a roll; one whose two accounts are already one series is counted apart.", "",
            pp.md_table(recon, 30), "",
            "## Lineage classes per pair (legal, address, position within 25 m)", "",
            pp.md_table(classes, 40), "",

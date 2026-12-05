@@ -112,6 +112,25 @@ def test_a_legal_description_shared_with_any_other_account_does_not_link(tmp_pat
     assert not res["lineage"]["linked"].any()
 
 
+def test_a_split_whose_sibling_shares_the_address_does_not_link(tmp_path):
+    # 1 is renumbered to 2 with the same description, but 3 appears at 1's address: a split.
+    years = {2014: [acct("1", 2014, legal_description=LEGAL, **addr(1))],
+             2015: [acct("2", 2015, legal_description=LEGAL, **addr(2)),
+                    acct("3", 2015, legal_description="Plan: 999 Block: 9 Lot: 9A", **addr(1))]}
+    res = build(tmp_path, years)
+    assert account(res, "1")["account_numbers"] == ["1"]
+    lin = res["lineage"].filter(pl.col("pair") == "2014-2015")
+    assert not lin["linked"].any()
+    assert lin.filter(pl.col("side") == "vanished")["class"].to_list() == ["one_to_many"]
+
+
+def test_a_candidate_already_in_one_series_is_not_counted_as_refused():
+    ids = bp._Ids({"1": {2014, 2016}, "2": {2015}})
+    assert ids.link("1", "2") is True
+    assert ids.link("2", "1") is None
+    assert bp._Ids({"1": {2014}, "2": {2014}}).link("1", "2") is False
+
+
 def test_address_or_position_alone_never_links(tmp_path):
     # Same address and the same point, different legal descriptions.
     years = {2014: [acct("1", 2014, house_number="7")], 2015: [acct("2", 2015, house_number="7")]}
