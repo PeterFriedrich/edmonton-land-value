@@ -183,3 +183,88 @@
 - Branch fresh: `git switch -c <name> --no-track origin/master`. Push with a bare `git push -u origin <name>`. PRs: `gh pr create --body-file <file>`.
 - Tests: `.venv/bin/python -m pytest tests -q` should give 287 passed, 1 skipped.
 - Profile report: `output/profile/profile_report.md` (gitignored); regenerate with `.venv/bin/python -m src.profile_panel --out-dir output/profile` (~11 GB RAM, ~34 s).
+
+---
+
+# 2026-12-05 (S15): panel linker built (T-4), branch pushed, code review running, no PR yet
+
+## 0. Session Metadata
+- **Model:** Opus 5.5 (`claude-opus-5-5`); no model switch.
+- **Effort:** `high` (checked with `echo "$CLAUDE_EFFORT"`).
+- **Date / session #:** 2026-12-05, S15. S14, S13 and S12 are above in this file.
+
+## 1. Goal
+- **Project:** estimate how much city investments and major events contributed to Edmonton assessed values, on an interactive map.
+- **This session:** build T-4, the panel linker `src/build_panel.py`, to the approved `docs/SPEC_panel_linker.md`. The spec's §5 guards were written as tests first.
+
+## 2. Current State
+### ✅ Completed
+- **No open GitHub issues** at session start. PR #27 (S14 handoff) had merged; local `master` fast-forwarded to `f60c7c3`.
+- **Branch `feat/build-panel`, commit `4323148`, pushed. No PR opened yet.** It holds:
+  - **`src/build_panel.py`** (new):
+    - `load_rolls` → `link` (turnover per consecutive pair, `legal_links`, `lineage_rows`, the `_Ids` union-find) → `build_panel` → `build_accounts` (`change_flags`, `fixed_position`) → `build_report`.
+    - `LinkError` stops the run when rows per roll differ from the manifest, when (`panel_id`, `roll`) repeats, or when a lineage row is missing or duplicated.
+    - Rolls are text: `2012`–`2025`, then `current`.
+  - **`src/profile_panel.py`:** `current_typed(raw_dir)` split out of `load_current`, and `neighbourhood_renames(cont)` out of `block_c`, plus the `RENAME_SHARE = 0.9` constant.
+    - A re-run of the profile to scratch, diffed against `output/profile/`, changed no figure: files had the same rows in a different order, and C3 only reordered names inside its rename string.
+  - **`tests/test_build_panel.py`:** 21 tests. It imports `acct`, `write_panel` and `D10` from `tests/test_profile_panel.py`.
+    - 16 mutations (script at `$TMPDIR/mut/mut.py`, not in the repo) each turned their test red; the files were restored afterwards.
+  - **Docs:**
+    - The six 2026-12-05 `docs/DECISIONS.md` rows now cite test names instead of `[unverifiable]`.
+    - `docs/SPEC_panel_linker.md`: status line, plus a new §9 "First run".
+    - `data/DATA.md`: new section "Linked panel".
+    - T-4 archived with `tools/todo_archive.py`.
+- **Verified before commit (chained with `&&`):** 308 passed, 1 skipped; every `scripts/check_*.py` exited 0. The doc-citation warnings are pre-existing template placeholders.
+- **Real build:** `.venv/bin/python -m src.build_panel` exited 0 in 24 s with peak RSS 5.6 GiB. Outputs in `data/processed/` (gitignored):
+
+  | File | Rows | Size |
+  |---|---|---|
+  | `panel` | 5,941,764 | 32 MB |
+  | `accounts` | 456,203 | 3.8 MB |
+  | `lineage` | 140,440 | 0.4 MB |
+  | `renames` | 41 | |
+
+  `build_report.md` is written beside them. Disk: 3.8 GB free.
+
+### ⚠️ In Progress
+- **`/code-review medium` on `origin/master...feat/build-panel` was launched in the background (`@code-review`); its result had not arrived when this handoff was written.** If it never reports, run it again.
+- After the review: fix or resolve each finding (fix the class, not the line). Re-run the tests and checks, then commit and push. Open the PR with `gh pr create --body-file <file>`. The body opens with "After merge: press Sync in the claude.ai Project." and then the synced paths changed: `docs/SPEC_panel_linker.md` and `data/DATA.md`. It also carries a `Code review:` line.
+- Not self-mergeable: the PR changes `src/` and synced files.
+
+### ❌ Blocking Issues
+- None.
+
+## 3. Technical Learnings
+- **Legal-description links: 75 in total, 70 of them in the 11 complete pairs, against D3's 52.**
+  - The build follows §2.1's wording: the description appears exactly once in each whole roll, on a vanished account and an appeared one.
+  - D3's 52 also required a one-to-one component when address edges are included.
+  - Most of the 18 extra links are split-lot infill: Lot 22A and Lot 22B share a street address, and each half-lot keeps its own description through a renumbering.
+  - Recorded in spec §9. **The owner has been told but has not decided**; a stricter rule would be a small change in `legal_links`.
+- **K1 reproduces:** 2012 residential accounts present in every roll to 2023 total 308,414 in the panel. That equals K1 with legal-description links followed.
+- **Gaps:** 38 accounts return within 2012–2025 (exactly B3). Another 2,454 return only in the current roll, after being absent from 2025.
+- **`group_changed`:** 39,664 vacant candidates fire it. 36,533 of them turn `res_house_like` when the lot gains a `year_built`.
+- **Polars quirks:**
+  - Inside `group_by().agg()`, use `diff()` and `shift()` without `.over()`.
+  - `is_in(list)` is deprecated; pass `pl.Series(...).implode()`.
+- **Sandbox quirks:**
+  - `git checkout master && git merge --ff-only …` chained with `ls .bash_profile .bashrc` was denied again. Without the `ls` it ran.
+  - Untracked placeholder dotfiles (`.bash_profile`, `.bashrc`) are still in the repo root, uncommitted.
+
+## 4. Next Steps (prioritized)
+1. **Read the `@code-review` result**, or re-run `/code-review medium` on the branch. Fix the findings, verify with `&&`, commit, push, and open the PR (body as in §2 In Progress).
+2. **Ask the owner** whether to keep the 70-link legal rule or tighten it to D3's 52 (spec §9). Only if they choose 52: change `legal_links`, add a test, and update §9 and `DATA.md`.
+3. After the merge, confirm with `git merge-base --is-ancestor <sha> origin/master`. Remind the owner to press Sync for `docs/SPEC_panel_linker.md` and `data/DATA.md`.
+4. **T-15 and T-16 before T-6:** the NAIT point, then the Valley Line West stations and the Capital Line south extension.
+5. **Still open:**
+   - the template update (`12893bf...7c43fbf`, 12 files, not evaluated);
+   - the `docs/DATA_ISSUES.md` rows marked NOT SENT;
+   - a source for the current roll's assessment year (spec §2.6);
+   - the profile's non-deterministic row order (C3 rename strings and several CSVs).
+6. **Housekeeping:** delete the local branches `docs/handoff-s13` and `docs/handoff-s14` (their PRs merged).
+
+## 5. Restoration Procedure
+- `cd ~/edmonton-land-value`; run `gh issue list --state open` as a bare call; `git fetch origin`; `git switch feat/build-panel`. Before pushing, check `gh pr list --head feat/build-panel`.
+- Tests: `.venv/bin/python -m pytest tests -q` should give 308 passed, 1 skipped.
+- Rebuild the panel with `.venv/bin/python -m src.build_panel` (~25 s, ~6 GB RAM). Check `free -g` first.
+- Rebuild the profile with `.venv/bin/python -m src.profile_panel --out-dir output/profile` (~11 GB RAM).
+- Push with a bare `git push`. PRs: `gh pr create --body-file <file>`.
