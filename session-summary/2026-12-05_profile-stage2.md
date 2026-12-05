@@ -72,3 +72,65 @@
 - Tests: `.venv/bin/python -m pytest tests -q` should give 287 passed, 1 skipped.
 - Profile: check `free -g` (needs ~11 GB) and `/proc/loadavg`, then run `.venv/bin/python -m src.profile_panel --out-dir output/profile` (~34 s).
 - Disk: 4.8 GB free on 2026-12-05.
+
+---
+
+# 2026-12-05 (S13): linker plan written (T-3), PR #24 merged, waiting for the owner's choices
+
+## 0. Session Metadata
+- **Model:** Opus 5.5 (`claude-opus-5-5`); no model switch.
+- **Effort:** `high` (checked with `echo "$CLAUDE_EFFORT"`).
+- **Date / session #:** 2026-12-05, S13. S12 is above in this file.
+
+## 1. Goal
+- **Project:** estimate how much city investments and major events contributed to Edmonton assessed values, on an interactive map.
+- **This session:** read the S12 handoff, tidy the local branches, then write the T-3 linker plan from the profile report.
+
+## 2. Current State
+### ✅ Completed
+- **No open GitHub issues** at session start.
+- PR #22 (profile stage 2) and #23 (S12 handoff) had merged; `dac956d` is on `origin/master`.
+- Local `master` fast-forwarded to `b53e41a`. Local `docs/handoff-s12` deleted. Its `[branch "docs/handoff-s12"]` section is still in `.git/config`, because the sandbox blocks writes to it; the owner said to leave it.
+- **`docs/SPEC_panel_linker.md` written (the T-3 plan), PR #24, MERGED 2026-12-05T07:53Z.** `f326bdf` is confirmed on `origin/master`. Its status is still **"proposed"**: merging did not approve it. §8 lists eight choices for the owner, each with a recommendation:
+  1. Link by account number, then by an identical legal description in one-to-one cases only. No links by address or position alone.
+  2. Splits and merges end the series. `lineage.parquet` records every vanished and appeared account.
+  3. The rebuild flag is a change in `year_built` only. No flag is built from `assessed_value`, which would select on the outcome.
+  4. Groups: `res_house_like` and `res_condo_unit`, each account's group fixed from 2012. The other classes stay their own. Bare-land condos fall into the condo group, as an ASSUMPTIONS row.
+  5. Fixed position: the 2015 point, else the point from the roll nearest 2015 (earlier on a tie). `neighbourhood_fixed` comes from the same roll, and a renames table is written.
+  6. The current roll joins by account number only. Its fields come from `dkk9-cj3x`. Its assessment year is unsourced, so it is labelled `current` with a null year.
+  7. 2024–25 stay in the panel with `roll_incomplete`. Change flags use the 2012–2023 pairs only.
+  8. Five output files in `data/processed/`: `panel`, `accounts`, `lineage`, `renames` and `build_report.md`.
+- CLAUDE.md Key Files has a line for the new spec. T-3 in `TODO.md` points at it.
+- **Verified before commit:** 287 passed, 1 skipped. Every `scripts/check_*.py` exited 0.
+
+### ⚠️ In Progress
+- **T-3 waits on the owner's answers to §8 of `docs/SPEC_panel_linker.md`.** On approval:
+  - set the spec's status line;
+  - write the §6 rows: supersede the 2026-11-14 "two separate modules" row where it says "position within a tolerance", add new `[unverifiable]` rows, and add two `docs/ASSUMPTIONS.md` rows (bare-land condos inside the condo group; the $50k accessory threshold);
+  - close T-3 with `tools/todo_archive.py`.
+
+### ❌ Blocking Issues
+- None.
+
+## 3. Technical Learnings
+- **Address-only links are mostly different properties** (measured this session with a scratch script, not in the repo). Of 2,629 one-to-one address-only matches between consecutive rolls in 2012–2023, 187 (7%) keep both `year_built` and a lot size within 5%; for house-like, 79 of 1,301. Their median distance is 4 m and p90 34 m.
+- `load_years(raw, years)` returns a tuple `(frames, fields)`, not a dict.
+- **Under the sandbox, `gh pr create --body "<multi-line>"` fails with "gh auth login".** Write the body to a file and pass `--body-file`. `git switch -c X --no-track origin/master` works. Both are noted in memory `sandbox-bare-git-push`.
+- **A chained `git checkout master && git merge --ff-only …; ls .bash_profile .bashrc` was denied** by the permission check. The plain checkout and merge then ran fine, so the `ls` of the placeholder dotfiles is the likely trigger.
+- More untracked sandbox placeholders now sit in the repo root (`.claude/agents`, `.gitconfig`, `.mcp.json`, `.vscode`, `.zshrc`, …). Left alone and not committed.
+- `docs/BRIEF.md` does not exist, so there is no Sync check from the handoff skill. PR #24 still asked for a Sync of `docs/SPEC_panel_linker.md`, because CLAUDE.md lists `docs/SPEC_*.md` as synced.
+
+## 4. Next Steps (prioritized)
+1. **Ask the owner for the §8 answers** in `docs/SPEC_panel_linker.md` if they haven't given them. Then write the §6 rows on a fresh branch and close T-3. Remind them to press Sync for `docs/SPEC_panel_linker.md` if they haven't.
+2. **T-4: build `src/build_panel.py`** to the approved plan. Write the §5 guards first and break each one on purpose. Check `df -h /` first: the panel is ~5.9M rows, with 4.7 GB free on 2026-12-05. Run `/code-review medium` (`src/` plus a data contract).
+3. **T-15 and T-16 before T-6** (the NAIT point; Valley Line West stations).
+4. **Still open:**
+   - the template update, now `12893bf...7c43fbf`, 12 files, not evaluated;
+   - the `docs/DATA_ISSUES.md` rows marked NOT SENT;
+   - the current roll's assessment year needs a source (spec §2.6).
+
+## 5. Restoration Procedure
+- `cd ~/edmonton-land-value`; run `gh issue list --state open` as a bare call; `git fetch origin`.
+- Branch fresh: `git switch -c <name> --no-track origin/master`. Push with a bare `git push -u origin <name>`. For PRs, use `gh pr create --body-file <file>`.
+- Tests: `.venv/bin/python -m pytest tests -q` should give 287 passed, 1 skipped.
+- The profile report is `output/profile/profile_report.md` (gitignored). Regenerate it with `.venv/bin/python -m src.profile_panel --out-dir output/profile` (~11 GB RAM, ~34 s).
