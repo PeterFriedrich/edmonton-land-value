@@ -127,7 +127,7 @@ What this changes:
 
 ## 6. What the table does not hold yet
 
-Rogers Place, the Bus Network Redesign, Valley Line West, the levy areas and the 2024 zoning change (`docs/SCOPE_research.md` §5) get rows when their study is planned. No date for them was checked in this session.
+Valley Line West and Capital Line South have construction-start rows only (T-16, 2026-12-05), enough to place their stations in the comparison-zone exclusion; their sources are the City's project pages, quoted in each row's note. Rogers Place, the Bus Network Redesign, the rest of Valley Line West's history, the levy areas and the 2024 zoning change (`docs/SCOPE_research.md` §5) get rows when their study is planned. No date for them was checked in this session.
 
 ## 7. The owner's decisions
 

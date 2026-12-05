@@ -31,7 +31,8 @@ EVENTS_PATH = Path(__file__).resolve().parent.parent / "data" / "events.csv"
 COLUMNS = ["event_id", "subject", "kind", "role", "date_earliest", "date_latest",
            "what", "source", "source_tier", "read_on", "note"]
 ALLOWED = {
-    "subject": {"metro_line", "valley_line_se", "city_centre_airport"},
+    "subject": {"metro_line", "valley_line_se", "valley_line_west", "capital_line_south",
+                "city_centre_airport"},
     "kind": {"plan_approval", "funding", "procurement", "construction_start",
              "construction_milestone", "opening", "service_change", "closure",
              "regulation"},
