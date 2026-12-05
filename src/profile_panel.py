@@ -1247,7 +1247,7 @@ def block_h(rep, cur, facts, frames):
     rep.table("H1", "Current roll (q7d6-ambg) against current property information (dkk9-cj3x)",
               "both files whole; 'same point' compares the latitude and longitude text", pl.DataFrame([facts]))
     rows, ring_parts = [], []
-    for y in (LAST_SOUND_YEAR, max(frames)):
+    for y in sorted({LAST_SOUND_YEAR, max(frames)}):
         if y not in frames:
             continue
         m, y_only = match_current(cur, frames[y])
@@ -1270,7 +1270,10 @@ def block_h(rep, cur, facts, frames):
 
 def block_i(rep, frames, cur):
     rep.block("I. How bad are 2024 and 2025 where it matters?")
-    base = frames[LAST_SOUND_YEAR].join(cur.select("account_number"), on="account_number", how="semi")
+    if not INCOMPLETE_YEARS & set(frames):
+        rep.notes.append("Block I skipped: no incomplete year is in the panel.")
+        return
+    base =frames[LAST_SOUND_YEAR].join(cur.select("account_number"), on="account_number", how="semi")
     rows, parts = [], []
     for y in sorted(INCOMPLETE_YEARS):
         if y not in frames:

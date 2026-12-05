@@ -43,18 +43,58 @@ def typed(rows):
     return pp.typed(frame(rows))
 
 
+CURRENT_COLS = ["account_number", "suite", "house_number", "street_name", "neighbourhood_id", "neighbourhood",
+                "ward", "assessed_value", "tax_class", "garage", "mill_class_1", "mill_class_2", "mill_class_3",
+                "tax_class_pct_1", "tax_class_pct_2", "tax_class_pct_3", "latitude", "longitude",
+                "point_location", ":id"]
+INFO_COLS = ["account_number", "suite", "house_number", "street_name", "legal_description", "zoning", "lot_size",
+             "total_gross_area", "year_built", "garage", "neighbourhood_id", "neighbourhood", "ward", "latitude",
+             "longitude", "point_location", ":id"]
+# fhxi-cnhe platforms: "A Station" has two, 20 m apart; "B Stop" one.
+PLATFORMS = [("1", "A Station", 53.5 + 5 * D10, -113.5), ("2", "A Station", 53.5 + 3 * D10, -113.5),
+             ("3", "B Stop", 53.65, -113.5)]
+
+
+def _slice(raw_dir, key, dataset, name, df, year=None):
+    df.write_parquet(raw_dir / name)
+    return {"dataset": dataset, "file": name, "rows": df.height, "year": year,
+            "sha256": hashlib.sha256((raw_dir / name).read_bytes()).hexdigest(),
+            "publisher_last_modified": "Mon, 12 Jan 2026 15:09:57 GMT"}
+
+
 def write_panel(raw_dir, years):
-    """Write assessments_<Y>.parquet and a manifest like the downloader's."""
+    """Write assessments_<Y>.parquet, the three current-only files (the current roll and
+    dkk9-cj3x copy the last year's accounts) and a manifest like the downloader's."""
     raw_dir.mkdir(parents=True, exist_ok=True)
-    slices = {}
-    for y, rows in years.items():
-        name = f"assessments_{y}.parquet"
-        frame(rows).write_parquet(raw_dir / name)
-        slices[str(y)] = {"dataset": "qi6a-xuwt", "file": name, "rows": len(rows), "year": y,
-                          "sha256": hashlib.sha256((raw_dir / name).read_bytes()).hexdigest(),
-                          "publisher_last_modified": "Mon, 12 Jan 2026 15:09:57 GMT"}
+    slices = {str(y): _slice(raw_dir, str(y), "qi6a-xuwt", f"assessments_{y}.parquet", frame(rows), y)
+              for y, rows in years.items()}
+    last = frame(years[max(years)]).rename({"neighbourhood_name": "neighbourhood"})
+    fill = lambda cols: last.with_columns(*[pl.lit(None, dtype=pl.String).alias(c)
+                                            for c in cols if c not in last.columns]).select(cols)
+    slices["current"] = _slice(raw_dir, "current", "q7d6-ambg", "current_roll.parquet", fill(CURRENT_COLS))
+    slices["property_info"] = _slice(raw_dir, "property_info", "dkk9-cj3x", "property_info.parquet",
+                                     fill(INFO_COLS))
+    plat = pl.DataFrame([{"lrt_stop_number": n, "lrt_stop_description": d, "latitude": f"{a:.7f}",
+                          "longitude": f"{o:.7f}", "location": None, "geometry_point": None, ":id": n}
+                         for n, d, a, o in PLATFORMS], schema={c: pl.String for c in
+                        ["lrt_stop_number", "lrt_stop_description", "latitude", "longitude", "location",
+                         "geometry_point", ":id"]})
+    slices["lrt_stations"] = _slice(raw_dir, "lrt_stations", "fhxi-cnhe", "lrt_stations.parquet", plat)
     (raw_dir / "manifest.json").write_text(json.dumps({"slices": slices}))
     return slices
+
+
+STATIONS_HEAD = "line,station,fhxi_name,latitude,longitude,downtown_edge,source,read_on,note\n"
+
+
+def write_stations(path, rows=None):
+    """A hand-kept stations CSV: by default one fhxi-cnhe station and one typed edge per line."""
+    rows = rows or ["metro_line,A,A Station,,,no,test,2026-12-05,",
+                    f"metro_line,Edge,,{53.5 + 60 * D10:.7f},-113.5,yes,test,2026-12-05,",
+                    "valley_line_se,B,B Stop,,,no,test,2026-12-05,",
+                    "valley_line_se,Far,,53.9,-113.5,no,test,2026-12-05,"]
+    path.write_text(STATIONS_HEAD + "\n".join(rows) + "\n")
+    return path
 
 
 # --- parsing -----------------------------------------------------------------
@@ -202,6 +242,15 @@ def test_self_test_manifest_passes_then_catches_rows_and_sha(tmp_path):
     slices["2015"]["rows"] = 2
     slices["2015"]["sha256"] = "0" * 64
     with pytest.raises(pp.ProfileError, match="sha256"):
+        pp.self_test_manifest(raw, manifest, frames)
+
+    slices["2015"]["sha256"] = hashlib.sha256((raw / "assessments_2015.parquet").read_bytes()).hexdigest()
+    pp.self_test_manifest(raw, manifest, frames)
+    slices["property_info"]["rows"] += 1
+    with pytest.raises(pp.ProfileError, match="property_info: .* rows"):
+        pp.self_test_manifest(raw, manifest, frames)
+    del slices["property_info"]
+    with pytest.raises(pp.ProfileError, match="no 'property_info' slice"):
         pp.self_test_manifest(raw, manifest, frames)
 
 
@@ -367,7 +416,8 @@ def test_run_writes_the_report_on_a_synthetic_panel(tmp_path):
     known = dict(rows={y: len(r) for y, r in years.items()}, unique_years=(2021, 2022, 2023),
                  zeros={2021: 0}, missing={2021: 1, 2022: 1, 2023: 1},
                  address=("101", ("100 STREET NW",), {2021: 1}))
-    rep = pp.run(raw, out, known=known)
+    rep = pp.run(raw, out, known=known, position_year=2022,
+                 stations_path=write_stations(tmp_path / "stations.csv"))
 
     assert (out / "profile_report.md").exists()
     assert {p.stem for p in out.glob("*.csv")} == set(rep.csvs)
@@ -386,7 +436,8 @@ def test_run_header_gives_every_publisher_stamp(tmp_path):
     (raw / "manifest.json").write_text(json.dumps({"slices": slices}))
     known = dict(rows={y: len(r) for y, r in years.items()}, unique_years=(), zeros={}, missing={},
                  address=("101", ("100 STREET NW",), {2021: 1}))
-    pp.run(raw, out, known=known)
+    pp.run(raw, out, known=known, position_year=2022,
+                 stations_path=write_stations(tmp_path / "stations.csv"))
     head = (out / "profile_report.md").read_text().split("\n\n")[1]
     assert "Mon, 12 Jan 2026 15:09:57 GMT" in head and "Tue, 13 Jan 2026 10:00:00 GMT" in head
 
