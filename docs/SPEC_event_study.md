@@ -86,7 +86,7 @@ What follows:
 | Valley Line SE (Mill Woods to Muttart, 9 stops) | 0–400 m | 3,120 | 1,001 | 14 |
 | Valley Line SE (Mill Woods to Muttart, 9 stops) | 0–800 m | 9,093 | 2,677 | 19 |
 
-Limits of these counts: they are one roll, not the linked panel; the NAIT position is approximate (53.5657, −113.5043) because `fhxi-cnhe` has no NAIT entry; "no suite" is not yet "detached".
+Limits of these counts: they leave the downtown-edge stations out of the station list but keep the accounts nearest them, so they predate the downtown-edge rule above (the profile's S3, 2026-12-05: with the rule, Metro Line 0–800 m is 909 / 581 / 4); they are one roll, not the linked panel; the NAIT position is approximate (53.5657, −113.5043) because `fhxi-cnhe` has no NAIT entry; "no suite" is not yet "detached".
 
 ## 5. Treated rings and the comparison group
 
