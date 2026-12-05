@@ -1,0 +1,16 @@
+line,station,fhxi_name,latitude,longitude,downtown_edge,source,read_on,note
+metro_line,MacEwan,MacEwan Station,,,yes,fhxi-cnhe (mean of platforms),2026-12-04,Downtown-edge station: docs/SPEC_event_study.md §4
+metro_line,Kingsway RAH,Kingsway RAH Station,,,no,fhxi-cnhe (mean of platforms),2026-12-04,
+metro_line,NAIT,,53.5657,-113.5043,no,docs/SPEC_event_study.md §4 (approximate point),2026-11-14,"Temporary NAIT station, 2015-09-06 to 2024-01-20; absent from fhxi-cnhe. APPROXIMATE: pin from a City source before T-6"
+valley_line_se,Mill Woods,Mill Woods Stop,,,no,fhxi-cnhe (mean of platforms),2026-12-04,
+valley_line_se,Grey Nuns,Grey Nuns Stop,,,no,fhxi-cnhe (mean of platforms),2026-12-04,
+valley_line_se,Millbourne/Woodvale,Millbourne Woodvale Stop,,,no,fhxi-cnhe (mean of platforms),2026-12-04,
+valley_line_se,Davies,Davies Station,,,no,fhxi-cnhe (mean of platforms),2026-12-04,
+valley_line_se,Avonmore,Avonmore Stop,,,no,fhxi-cnhe (mean of platforms),2026-12-04,
+valley_line_se,Bonnie Doon,Bonnie Doon Stop,,,no,fhxi-cnhe (mean of platforms),2026-12-04,
+valley_line_se,Holyrood,Holyrood Stop,,,no,fhxi-cnhe (mean of platforms),2026-12-04,
+valley_line_se,Strathearn,Strathearn Stop,,,no,fhxi-cnhe (mean of platforms),2026-12-04,
+valley_line_se,Muttart,Muttart Stop,,,no,fhxi-cnhe (mean of platforms),2026-12-04,
+valley_line_se,Quarters,Quarters Stop,,,yes,fhxi-cnhe (mean of platforms),2026-12-04,Downtown-edge station: docs/SPEC_event_study.md §4
+valley_line_se,Churchill,Churchill Stop,,,yes,fhxi-cnhe (mean of platforms),2026-12-04,Downtown-edge station: docs/SPEC_event_study.md §4
+valley_line_se,102 Street,102 Street Stop,,,yes,fhxi-cnhe (mean of platforms),2026-12-04,Downtown-edge station: docs/SPEC_event_study.md §4

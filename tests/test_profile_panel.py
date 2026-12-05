@@ -43,18 +43,61 @@ def typed(rows):
     return pp.typed(frame(rows))
 
 
+CURRENT_COLS = ["account_number", "suite", "house_number", "street_name", "neighbourhood_id", "neighbourhood",
+                "ward", "assessed_value", "tax_class", "garage", "mill_class_1", "mill_class_2", "mill_class_3",
+                "tax_class_pct_1", "tax_class_pct_2", "tax_class_pct_3", "latitude", "longitude",
+                "point_location", ":id"]
+INFO_COLS = ["account_number", "suite", "house_number", "street_name", "legal_description", "zoning", "lot_size",
+             "total_gross_area", "year_built", "garage", "neighbourhood_id", "neighbourhood", "ward", "latitude",
+             "longitude", "point_location", ":id"]
+# fhxi-cnhe platforms: "A Station" has two, 20 m apart; "B Stop" one.
+PLATFORMS = [("1", "A Station", 53.5 + 5 * D10, -113.5), ("2", "A Station", 53.5 + 3 * D10, -113.5),
+             ("3", "B Stop", 53.65, -113.5)]
+
+
+def platforms():
+    return pl.DataFrame([{"lrt_stop_number": n, "lrt_stop_description": d, "latitude": f"{a:.7f}",
+                          "longitude": f"{o:.7f}", "location": None, "geometry_point": None, ":id": n}
+                         for n, d, a, o in PLATFORMS], schema={c: pl.String for c in
+                        ["lrt_stop_number", "lrt_stop_description", "latitude", "longitude", "location",
+                         "geometry_point", ":id"]})
+
+
+def _slice(raw_dir, key, dataset, name, df, year=None):
+    df.write_parquet(raw_dir / name)
+    return {"dataset": dataset, "file": name, "rows": df.height, "year": year,
+            "sha256": hashlib.sha256((raw_dir / name).read_bytes()).hexdigest(),
+            "publisher_last_modified": "Mon, 12 Jan 2026 15:09:57 GMT"}
+
+
 def write_panel(raw_dir, years):
-    """Write assessments_<Y>.parquet and a manifest like the downloader's."""
+    """Write assessments_<Y>.parquet, the three current-only files (the current roll and
+    dkk9-cj3x copy the last year's accounts) and a manifest like the downloader's."""
     raw_dir.mkdir(parents=True, exist_ok=True)
-    slices = {}
-    for y, rows in years.items():
-        name = f"assessments_{y}.parquet"
-        frame(rows).write_parquet(raw_dir / name)
-        slices[str(y)] = {"dataset": "qi6a-xuwt", "file": name, "rows": len(rows), "year": y,
-                          "sha256": hashlib.sha256((raw_dir / name).read_bytes()).hexdigest(),
-                          "publisher_last_modified": "Mon, 12 Jan 2026 15:09:57 GMT"}
+    slices = {str(y): _slice(raw_dir, str(y), "qi6a-xuwt", f"assessments_{y}.parquet", frame(rows), y)
+              for y, rows in years.items()}
+    last = frame(years[max(years)]).rename({"neighbourhood_name": "neighbourhood"})
+    fill = lambda cols: last.with_columns(*[pl.lit(None, dtype=pl.String).alias(c)
+                                            for c in cols if c not in last.columns]).select(cols)
+    slices["current"] = _slice(raw_dir, "current", "q7d6-ambg", "current_roll.parquet", fill(CURRENT_COLS))
+    slices["property_info"] = _slice(raw_dir, "property_info", "dkk9-cj3x", "property_info.parquet",
+                                     fill(INFO_COLS))
+    slices["lrt_stations"] = _slice(raw_dir, "lrt_stations", "fhxi-cnhe", "lrt_stations.parquet", platforms())
     (raw_dir / "manifest.json").write_text(json.dumps({"slices": slices}))
     return slices
+
+
+STATIONS_HEAD = "line,station,fhxi_name,latitude,longitude,downtown_edge,source,read_on,note\n"
+
+
+def write_stations(path, rows=None):
+    """A hand-kept stations CSV: by default one fhxi-cnhe station and one typed edge per line."""
+    rows = rows or ["metro_line,A,A Station,,,no,test,2026-12-05,",
+                    f"metro_line,Edge,,{53.5 + 60 * D10:.7f},-113.5,yes,test,2026-12-05,",
+                    "valley_line_se,B,B Stop,,,no,test,2026-12-05,",
+                    "valley_line_se,Far,,53.9,-113.5,no,test,2026-12-05,"]
+    path.write_text(STATIONS_HEAD + "\n".join(rows) + "\n")
+    return path
 
 
 # --- parsing -----------------------------------------------------------------
@@ -202,6 +245,15 @@ def test_self_test_manifest_passes_then_catches_rows_and_sha(tmp_path):
     slices["2015"]["rows"] = 2
     slices["2015"]["sha256"] = "0" * 64
     with pytest.raises(pp.ProfileError, match="sha256"):
+        pp.self_test_manifest(raw, manifest, frames)
+
+    slices["2015"]["sha256"] = hashlib.sha256((raw / "assessments_2015.parquet").read_bytes()).hexdigest()
+    pp.self_test_manifest(raw, manifest, frames)
+    slices["property_info"]["rows"] += 1
+    with pytest.raises(pp.ProfileError, match="property_info: .* rows"):
+        pp.self_test_manifest(raw, manifest, frames)
+    del slices["property_info"]
+    with pytest.raises(pp.ProfileError, match="no 'property_info' slice"):
         pp.self_test_manifest(raw, manifest, frames)
 
 
@@ -367,9 +419,11 @@ def test_run_writes_the_report_on_a_synthetic_panel(tmp_path):
     known = dict(rows={y: len(r) for y, r in years.items()}, unique_years=(2021, 2022, 2023),
                  zeros={2021: 0}, missing={2021: 1, 2022: 1, 2023: 1},
                  address=("101", ("100 STREET NW",), {2021: 1}))
-    rep = pp.run(raw, out, known=known)
+    rep = pp.run(raw, out, known=known, position_year=2022,
+                 stations_path=write_stations(tmp_path / "stations.csv"))
 
     assert (out / "profile_report.md").exists()
+    assert "2015 point" not in (out / "profile_report.md").read_text()
     assert {p.stem for p in out.glob("*.csv")} == set(rep.csvs)
     d1 = rep.csvs["D1"].filter((pl.col("pair") == "2021→2022") & (pl.col("view") == "legal_or_address"))
     assert d1.select("vanished", "appeared", "v_one_to_one", "v_no_successor").row(0) == (2, 1, 1, 1)
@@ -386,7 +440,8 @@ def test_run_header_gives_every_publisher_stamp(tmp_path):
     (raw / "manifest.json").write_text(json.dumps({"slices": slices}))
     known = dict(rows={y: len(r) for y, r in years.items()}, unique_years=(), zeros={}, missing={},
                  address=("101", ("100 STREET NW",), {2021: 1}))
-    pp.run(raw, out, known=known)
+    pp.run(raw, out, known=known, position_year=2022,
+                 stations_path=write_stations(tmp_path / "stations.csv"))
     head = (out / "profile_report.md").read_text().split("\n\n")[1]
     assert "Mon, 12 Jan 2026 15:09:57 GMT" in head and "Tue, 13 Jan 2026 10:00:00 GMT" in head
 
@@ -455,3 +510,176 @@ def test_f5_records_when_the_bareland_rule_finds_almost_nothing(alone, flagged):
     assert rep.csvs["F5"]["own_coordinate_lot_200m2_plus"].to_list() == [alone]
     assert "res_bareland_condo" not in rep.csvs["F2"]["group"].to_list()
     assert any(n.startswith("F5:") for n in rep.notes) is flagged
+
+
+# --- stage 2: stations, rings, the current roll, chains (spec blocks B, D, F, H–K) ----
+
+def _stations_dir(tmp_path, rows=None):
+    raw = tmp_path / "raw"
+    raw.mkdir(exist_ok=True)
+    platforms().write_parquet(raw / "lrt_stations.parquet")
+    return raw, write_stations(tmp_path / "stations.csv", rows)
+
+
+def test_load_stations_takes_the_platform_mean_and_typed_points(tmp_path):
+    raw, path = _stations_dir(tmp_path)
+    event, every = pp.load_stations(raw, path)
+    a = event.filter(pl.col("station") == "A").row(0, named=True)
+    assert a["key"] == "A Station" and a["origin"] == "fhxi-cnhe" and not a["downtown_edge"]
+    assert a["lat"] == pytest.approx(53.5 + 4 * D10)
+    edge = event.filter(pl.col("station") == "Edge").row(0, named=True)
+    assert edge["origin"] == "hand-kept" and edge["downtown_edge"]
+    assert sorted(every["key"]) == ["A Station", "B Stop", "Edge", "Far"]
+
+
+@pytest.mark.parametrize("bad,match", [
+    ("metro_line,A,Nowhere Station,,,no,test,2026-12-05,", "not a station in fhxi-cnhe"),
+    ("metro_line,A,A Station,53.5,-113.5,no,test,2026-12-05,", "both an fhxi-cnhe name and a typed point"),
+    ("metro_line,A,,53.5,,no,test,2026-12-05,", "no fhxi-cnhe name and no typed point"),
+    ("metro_line,A,A Station,,,maybe,test,2026-12-05,", "downtown_edge not yes/no"),
+    ("metro_line,A,A Station,,,no,,2026-12-05,", "no source"),
+])
+def test_load_stations_stops_on_a_bad_row(tmp_path, bad, match):
+    raw, path = _stations_dir(tmp_path, [bad, "valley_line_se,B,B Stop,,,no,test,2026-12-05,"])
+    with pytest.raises(pp.ProfileError, match=match):
+        pp.load_stations(raw, path)
+
+
+def test_load_stations_stops_on_a_line_with_only_edge_stations_or_a_repeat(tmp_path):
+    vl = "valley_line_se,B,B Stop,,,no,test,2026-12-05,"
+    raw, path = _stations_dir(tmp_path, ["metro_line,A,A Station,,,yes,test,2026-12-05,", vl])
+    with pytest.raises(pp.ProfileError, match="metro_line has no station outside the downtown edge"):
+        pp.load_stations(raw, path)
+    raw, path = _stations_dir(tmp_path, ["metro_line,A,A Station,,,no,test,2026-12-05,",
+                                         "metro_line,A again,A Station,,,no,test,2026-12-05,", vl])
+    with pytest.raises(pp.ProfileError, match="listed twice"):
+        pp.load_stations(raw, path)
+
+
+def _xy_stations(event, other=()):
+    """Stations already in metres: event rows (line, key, x, y, edge); other rows (key, x, y)."""
+    ev = pl.DataFrame(event, schema={"line": pl.String, "key": pl.String, "x": pl.Float64, "y": pl.Float64,
+                                     "downtown_edge": pl.Boolean}, orient="row")
+    ot = pl.DataFrame(list(other), schema={"key": pl.String, "x": pl.Float64, "y": pl.Float64}, orient="row")
+    return ev, pl.concat([ev.select("key", "x", "y"), ot])
+
+
+def _rings(stations, points, line="metro_line"):
+    df = pl.DataFrame(points, schema={"rx": pl.Float64, "ry": pl.Float64, "neighbourhood_name": pl.String},
+                      orient="row")
+    return df.select(pp.ring_expr(stations, line).cast(pl.String))[f"ring_{line}"].to_list()
+
+
+def test_ring_edges_are_inclusive_at_400_800_1600_and_5000():
+    st = _xy_stations([("metro_line", "S", 0, 0, False)])
+    pts = [(0, d, "A") for d in (0, 400, 400.5, 800, 800.5, 1600, 1600.5, 5000, 5000.5)]
+    assert _rings(st, pts) == ["0-400", "0-400", "400-800", "400-800", "800-1600", "800-1600",
+                               "comparison", "comparison", "beyond_5km"]
+
+
+def test_ring_order_no_position_downtown_edge_then_distance():
+    st = _xy_stations([("metro_line", "S", 0, 0, False), ("metro_line", "E", 0, -20000, True)])
+    pts = [(None, 0, pp.DOWNTOWN),     # no point beats downtown
+           (0, 0, pp.DOWNTOWN),        # downtown beats the 0-400 ring
+           (0, -15000, "A"),           # nearer the edge station than the line's own: dropped
+           (0, -10000, "A")]           # equally near both: not an edge-station account
+    assert _rings(st, pts) == ["no_position", "downtown", "edge_station", "beyond_5km"]
+
+
+def test_ring_near_other_station_uses_stations_off_this_line():
+    # T is another line's event station, O a station in no event list.
+    st = _xy_stations([("metro_line", "S", 0, 0, False), ("valley_line_se", "T", 3000, 0, False)],
+                      other=[("O", 0, 4000)])
+    pts = [(3000, 1000, "A"), (3000, 1601, "A"), (0, 3000, "A")]
+    assert _rings(st, pts) == ["near_other_station", "comparison", "near_other_station"]
+    # Valley Line SE's own station T is not "other" for its own line.
+    assert _rings(st, [(3000, 1000, "A")], line="valley_line_se") == ["800-1600"]
+
+
+def test_add_rings_uses_the_anchor_point_then_the_rows_own():
+    st = _xy_stations([("metro_line", "S", 0, 0, False), ("valley_line_se", "T", 0, 100000, False)])
+    # Account 4 was relabelled DOWNTOWN after the anchor year: the anchor year's neighbourhood decides.
+    df = pl.DataFrame({"account_number": ["1", "2", "3", "4"], "x": [0.0, 0.0, None, 0.0],
+                       "y": [3000.0, 3000.0, None, 100.0], "has_coords": [True, True, False, True],
+                       "neighbourhood_name": ["A", "A", "A", pp.DOWNTOWN]})
+    anchor = pl.DataFrame({"account_number": ["1", "4"], "x15": [0.0, 0.0], "y15": [100.0, 100.0],
+                           "nbhd15": ["A", "A"]})
+    out = pp.add_rings(df, st, anchor)
+    assert out["ring_metro_line"].cast(pl.String).to_list() == ["0-400", "comparison", "no_position", "0-400"]
+    assert out["pos_source"].to_list() == ["position_year", "own_year", "none", "position_year"]
+
+
+def test_match_current_classes_only_against_accounts_not_in_the_current_roll():
+    cur = typed([acct("1", 2026, house_number="101"),
+                 acct("2", 2026, legal_description="Plan: 9 Lot: 9", house_number="108"),
+                 acct("3", 2026, house_number="108"),
+                 # Its legal description is account 1's, which is in the current roll: no match.
+                 acct("4", 2026, legal_description=LOT.format("1"), house_number="404")])
+    year = typed([acct("1", 2023, house_number="101"),
+                  acct("9", 2023, legal_description="Plan: 9 Lot: 9", house_number="909"),
+                  acct("8", 2023, house_number="108")])
+    m, y_only = pp.match_current(cur, year)
+    assert dict(m.select("account_number", "match").iter_rows()) == {
+        "1": "account", "2": "legal", "3": "address", "4": "unmatched"}
+    assert y_only == 2
+
+
+def test_chain_present_follows_a_one_to_one_successor_and_needs_every_year():
+    ids = {2021: ["a", "b", "c", "d", "e"], 2022: ["a", "b2", "d2"], 2023: ["a", "b2", "e"]}
+    frames = {y: pl.DataFrame({"account_number": v}) for y, v in ids.items()}
+    edges = pl.DataFrame({"v_acct": ["b", "d"], "a_acct": ["b2", "d2"]})
+    assert pp.chain_present(ids[2021], frames, [2021, 2022, 2023], {(2021, 2022): edges}) == {"a", "b"}
+    assert pp.chain_present(ids[2021], frames, [2021, 2022, 2023], {}) == {"a"}
+
+
+def test_k1_link_counts_are_cumulative_so_a_position_view_cannot_lose_a_link():
+    st = _xy_stations([("metro_line", "S", 0, 0, False), ("valley_line_se", "T", 0, 0, False)])
+    frames = {y: typed(r) for y, r in _panel().items()}
+    frames = {y: pp.add_rings(df, st, pp.anchor_points(frames, 2021)) for y, df in frames.items()}
+    turn = _turn(frames)
+    empty = pl.DataFrame(schema={"v_acct": pl.String, "a_acct": pl.String})
+    pos = f"plus_position_{pp.WORKING_RADIUS_M}m"
+    renumber = pl.DataFrame({"v_acct": ["3001"], "a_acct": ["3002"]})
+    # The renumbering is one-to-one by legal description; say a position edge merged it into a bigger case.
+    links = {(2021, 2022): {"one_to_one": {"legal": renumber, "legal_or_address": renumber, pos: empty}},
+             (2022, 2023): {"one_to_one": {"legal": empty, "legal_or_address": empty, pos: empty}}}
+    rep = pp.Report()
+    pp.block_k(rep, frames, turn, links)
+    k1 = rep.csvs["K1"].filter(pl.col("line") == "metro_line")
+    got = {v: int(k1[f"present_by_{v}"].sum()) for v in ("account", "legal", "legal_or_address", pos)}
+    # 9 residential 2021 accounts: 2001 misses 2022, 3001 is renumbered.
+    assert got == {"account": 8, "legal": 9, "legal_or_address": 9, pos: 9}
+
+
+def test_k1_rebuilt_needs_a_year_built_in_both_years():
+    st = _xy_stations([("metro_line", "S", 0, 0, False), ("valley_line_se", "T", 0, 0, False)])
+    years = _panel()
+    for r in years[2021]:
+        if r["account_number"] == "1001":
+            r["year_built"] = None       # blank, then filled: not a rebuild
+        if r["account_number"] == "1002":
+            r["year_built"] = "1950"     # 1950, then 1990: a rebuild
+    frames = {y: typed(r) for y, r in years.items()}
+    frames = {y: pp.add_rings(df, st, pp.anchor_points(frames, 2021)) for y, df in frames.items()}
+    empty = pl.DataFrame(schema={"v_acct": pl.String, "a_acct": pl.String})
+    views = ("legal", "legal_or_address", f"plus_position_{pp.WORKING_RADIUS_M}m")
+    links = {p: {"one_to_one": {v: empty for v in views}} for p in [(2021, 2022), (2022, 2023)]}
+    rep = pp.Report()
+    pp.block_k(rep, frames, _turn(frames), links, 2021)
+    assert int(rep.csvs["K1"].filter(pl.col("line") == "metro_line")["rebuilt"].sum()) == 1
+
+
+def test_load_current_counts_and_notes_duplicated_property_info_accounts(tmp_path):
+    raw = tmp_path / "raw"
+    years = _panel()
+    write_panel(raw, years)
+    info = pl.read_parquet(raw / "property_info.parquet")
+    pl.concat([info, info.filter(pl.col("account_number") == "1001")]).write_parquet(raw / "property_info.parquet")
+    frames = {y: typed(r) for y, r in years.items()}
+    st = _xy_stations([("metro_line", "S", 0, 0, False), ("valley_line_se", "T", 0, 0, False)])
+    cur, facts = pp.load_current(raw, frames, st, 2022)
+    assert facts["info_duplicated_accounts"] == 1
+    assert cur.filter(pl.col("account_number") == "1001")["legal"].to_list() == [None]
+    rep = pp.Report()
+    pp.block_h(rep, cur, facts, frames, 2022)
+    assert any(n.startswith("H1: 1 accounts appear more than once") for n in rep.notes)
