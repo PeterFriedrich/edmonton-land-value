@@ -47,7 +47,7 @@ Each was a recommendation; §8 lists the alternatives, and the owner chose every
 
 - An account's fixed point is its 2015 point. Without one, it takes the point from the roll nearest 2015; on a tie, the earlier roll wins. `position_year` records which roll it came from.
 - An account with no point in any roll is `unplaced`. It is counted, and it falls in no ring.
-- **Evidence:** of 7,427 Metro Line and 29,645 Valley Line SE accounts within 1.6 km in any year, 1 changes ring depending on the year's point (J1). No account moves in 2012→2018 (C1). 2015 is also the profile's ring year, so the panel and the profile agree.
+- **Evidence:** of 7,228 Metro Line (7,427 with the approximate NAIT point used before T-15) and 29,645 Valley Line SE accounts within 1.6 km in any year, 1 changes ring depending on the year's point (J1). No account moves in 2012→2018 (C1). 2015 is also the profile's ring year, so the panel and the profile agree.
 - `neighbourhood_fixed` is the neighbourhood in `position_year`. Renames (C3) would otherwise split one neighbourhood's accounts across years. Each roll's own name is kept too. The linker also writes the renames it detects (the C3 rule) as a table, so T-1's market-area membership can be joined whichever year's names the guide uses.
 
 ### 2.6 The current roll attaches by account number only.
@@ -72,7 +72,7 @@ Each was a recommendation; §8 lists the alternatives, and the owner chose every
 ## 3. What the linker does not decide
 
 - Rings, the downtown and downtown-edge exclusions, and the beside-the-tracks flag. All three need station or track geometry and belong to the event study. The beside-the-tracks distance was to come from the profile, which did not measure it.
-- The market-area rule (T-1) and the G5 limit on flagged accounts (gates, T-6). In the Metro Line's rings, `year_built_changed` alone already marks 6.9% (400–800 m) and 7.8% (800–1,600 m) of house-like accounts present by account number (K1 `rebuilt`).
+- The market-area rule (T-1) and the G5 limit on flagged accounts (gates, T-6). In the Metro Line's rings, `year_built_changed` alone already marks 5.0% (400–800 m) and 8.1% (800–1,600 m) of house-like accounts present by account number (K1 `rebuilt`).
 
 ## 4. Output files
 
