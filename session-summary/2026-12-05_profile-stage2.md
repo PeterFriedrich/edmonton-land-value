@@ -134,3 +134,52 @@
 - Branch fresh: `git switch -c <name> --no-track origin/master`. Push with a bare `git push -u origin <name>`. For PRs, use `gh pr create --body-file <file>`.
 - Tests: `.venv/bin/python -m pytest tests -q` should give 287 passed, 1 skipped.
 - The profile report is `output/profile/profile_report.md` (gitignored). Regenerate it with `.venv/bin/python -m src.profile_panel --out-dir output/profile` (~11 GB RAM, ~34 s).
+
+---
+
+# 2026-12-05 (S14): linker plan approved (T-3 closed), PR #26 merged
+
+## 0. Session Metadata
+- **Model:** Opus 5.5 (`claude-opus-5-5`); no model switch.
+- **Effort:** `high` (checked with `echo "$CLAUDE_EFFORT"`).
+- **Date / session #:** 2026-12-05, S14. S13 and S12 are above in this file.
+
+## 1. Goal
+- **Project:** estimate how much city investments and major events contributed to Edmonton assessed values, on an interactive map.
+- **This session:** read the S13 handoff, take the owner through the eight §8 choices in `docs/SPEC_panel_linker.md`, and write the rows owed in its §6.
+
+## 2. Current State
+### ✅ Completed
+- **No open GitHub issues** at session start. PR #25 (S13 handoff) had merged; local `master` fast-forwarded to `8afe750`.
+- **The owner chose the recommendation on all eight §8 choices** (asked one by one with AskUserQuestion): account number then one-to-one legal description; splits and merges end the series; rebuild flag = `year_built` change only; groups `res_house_like` and `res_condo_unit` fixed from 2012; fixed position 2015 else nearest roll; current roll by account number only; 2024–25 kept with `roll_incomplete`; all five output files.
+- **Branch `docs/linker-approved`, commit `74ad902`, PR #26: MERGED 2026-12-05, CI `test` green** (run 47519187351); `74ad902` confirmed on `origin/master` with `merge-base --is-ancestor`. It holds:
+  - `docs/SPEC_panel_linker.md`: status line now "approved by the owner 2026-12-05".
+  - `docs/DECISIONS.md`: six 2026-12-05 rows (§2.1–2.2 link keys; §2.3 splits/rebuilds; §2.4 groups; §2.5 fixed position; §2.6 current roll; §2.7 + §4 2024–25 and outputs), each `[unverifiable]` until T-4's guards exist. The 2026-11-14 "two separate modules" row starts with `PARTLY SUPERSEDED 2026-12-05`.
+  - `docs/ASSUMPTIONS.md`: first rows, A-1 (bare-land condos inside the condo group) and A-2 (`Unit` under $50,000 = accessory), both UNVERIFIED.
+  - `TODO.md`: T-3 archived by `tools/todo_archive.py`; T-4 rewritten to point at the approved spec and to swap the rows' `[unverifiable]` for test names once the guards exist.
+- **Verified before commit (chained with `&&`):** every `scripts/check_*.py` exited 0; 287 passed, 1 skipped.
+- Not self-merged: the PR changes a synced file (`docs/SPEC_panel_linker.md`), so it waits for the owner. Its body opens with the Sync line.
+
+### ⚠️ In Progress
+- None. This handoff went on `docs/handoff-s14` because #26 merged before it was pushed.
+
+### ❌ Blocking Issues
+- None.
+
+## 3. Technical Learnings
+- **`scripts/check_decisions_log.py`** matches a supersession by date: "Supersedes the 2026-11-14 row" targets every 2026-11-14 row, and passes if any one carries `SUPERSEDED 2026-12-05` within 60 characters of the mark word. A mark at the start of the cell (`PARTLY SUPERSEDED <date>`) is not read as a new announcement.
+- **`scripts/check_assumptions.py`** needs a non-blank "If wrong (rough size)" on every non-VERIFIED row; "Unknown: …" passes.
+- `gh pr view`/`gh pr create` worked as bare calls; `gh pr list` inside a `;` chain failed with "gh auth login" (as memory `sandbox-bare-git-push` says).
+- The local branch `docs/handoff-s13` is still there (its PR #25 merged); not deleted.
+
+## 4. Next Steps (prioritized)
+1. **Remind the owner to press Sync** in the claude.ai Project for `docs/SPEC_panel_linker.md` if they haven't.
+2. **T-4: build `src/build_panel.py`** to `docs/SPEC_panel_linker.md`. New module, but the plan is approved, so start with the §5 guards as tests and break each on purpose. Reuse `typed`, `legal_kind`, `property_group`, `key_edges`, `classify`, `candidate_pairs` from `src/profile_panel.py` by import. Check `df -h /` and `free -g` first (panel ~5.9M rows; profile peaked at 10.4 GiB). Then replace `[unverifiable]` on the six 2026-12-05 `DECISIONS.md` rows with the test names. Run `/code-review medium`.
+3. **T-15 and T-16 before T-6** (the NAIT point; Valley Line West stations and the Capital Line south extension).
+4. **Still open:** the template update (`12893bf...7c43fbf`, 12 files, not evaluated); the `docs/DATA_ISSUES.md` rows marked NOT SENT; a source for the current roll's assessment year (spec §2.6).
+
+## 5. Restoration Procedure
+- `cd ~/edmonton-land-value`; run `gh issue list --state open` as a bare call; `git fetch origin`.
+- Branch fresh: `git switch -c <name> --no-track origin/master`. Push with a bare `git push -u origin <name>`. PRs: `gh pr create --body-file <file>`.
+- Tests: `.venv/bin/python -m pytest tests -q` should give 287 passed, 1 skipped.
+- Profile report: `output/profile/profile_report.md` (gitignored); regenerate with `.venv/bin/python -m src.profile_panel --out-dir output/profile` (~11 GB RAM, ~34 s).
