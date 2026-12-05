@@ -423,6 +423,7 @@ def test_run_writes_the_report_on_a_synthetic_panel(tmp_path):
                  stations_path=write_stations(tmp_path / "stations.csv"))
 
     assert (out / "profile_report.md").exists()
+    assert "2015 point" not in (out / "profile_report.md").read_text()
     assert {p.stem for p in out.glob("*.csv")} == set(rep.csvs)
     d1 = rep.csvs["D1"].filter((pl.col("pair") == "2021→2022") & (pl.col("view") == "legal_or_address"))
     assert d1.select("vanished", "appeared", "v_one_to_one", "v_no_successor").row(0) == (2, 1, 1, 1)
@@ -597,12 +598,15 @@ def test_ring_near_other_station_uses_stations_off_this_line():
 
 def test_add_rings_uses_the_anchor_point_then_the_rows_own():
     st = _xy_stations([("metro_line", "S", 0, 0, False), ("valley_line_se", "T", 0, 100000, False)])
-    df = pl.DataFrame({"account_number": ["1", "2", "3"], "x": [0.0, 0.0, None], "y": [3000.0, 3000.0, None],
-                       "has_coords": [True, True, False], "neighbourhood_name": ["A"] * 3})
-    anchor = pl.DataFrame({"account_number": ["1"], "x15": [0.0], "y15": [100.0]})
+    # Account 4 was relabelled DOWNTOWN after the anchor year: the anchor year's neighbourhood decides.
+    df = pl.DataFrame({"account_number": ["1", "2", "3", "4"], "x": [0.0, 0.0, None, 0.0],
+                       "y": [3000.0, 3000.0, None, 100.0], "has_coords": [True, True, False, True],
+                       "neighbourhood_name": ["A", "A", "A", pp.DOWNTOWN]})
+    anchor = pl.DataFrame({"account_number": ["1", "4"], "x15": [0.0, 0.0], "y15": [100.0, 100.0],
+                           "nbhd15": ["A", "A"]})
     out = pp.add_rings(df, st, anchor)
-    assert out["ring_metro_line"].cast(pl.String).to_list() == ["0-400", "comparison", "no_position"]
-    assert out["pos_source"].to_list() == ["position_year", "own_year", "none"]
+    assert out["ring_metro_line"].cast(pl.String).to_list() == ["0-400", "comparison", "no_position", "0-400"]
+    assert out["pos_source"].to_list() == ["position_year", "own_year", "none", "position_year"]
 
 
 def test_match_current_classes_only_against_accounts_not_in_the_current_roll():
@@ -645,3 +649,37 @@ def test_k1_link_counts_are_cumulative_so_a_position_view_cannot_lose_a_link():
     got = {v: int(k1[f"present_by_{v}"].sum()) for v in ("account", "legal", "legal_or_address", pos)}
     # 9 residential 2021 accounts: 2001 misses 2022, 3001 is renumbered.
     assert got == {"account": 8, "legal": 9, "legal_or_address": 9, pos: 9}
+
+
+def test_k1_rebuilt_needs_a_year_built_in_both_years():
+    st = _xy_stations([("metro_line", "S", 0, 0, False), ("valley_line_se", "T", 0, 0, False)])
+    years = _panel()
+    for r in years[2021]:
+        if r["account_number"] == "1001":
+            r["year_built"] = None       # blank, then filled: not a rebuild
+        if r["account_number"] == "1002":
+            r["year_built"] = "1950"     # 1950, then 1990: a rebuild
+    frames = {y: typed(r) for y, r in years.items()}
+    frames = {y: pp.add_rings(df, st, pp.anchor_points(frames, 2021)) for y, df in frames.items()}
+    empty = pl.DataFrame(schema={"v_acct": pl.String, "a_acct": pl.String})
+    views = ("legal", "legal_or_address", f"plus_position_{pp.WORKING_RADIUS_M}m")
+    links = {p: {"one_to_one": {v: empty for v in views}} for p in [(2021, 2022), (2022, 2023)]}
+    rep = pp.Report()
+    pp.block_k(rep, frames, _turn(frames), links, 2021)
+    assert int(rep.csvs["K1"].filter(pl.col("line") == "metro_line")["rebuilt"].sum()) == 1
+
+
+def test_load_current_counts_and_notes_duplicated_property_info_accounts(tmp_path):
+    raw = tmp_path / "raw"
+    years = _panel()
+    write_panel(raw, years)
+    info = pl.read_parquet(raw / "property_info.parquet")
+    pl.concat([info, info.filter(pl.col("account_number") == "1001")]).write_parquet(raw / "property_info.parquet")
+    frames = {y: typed(r) for y, r in years.items()}
+    st = _xy_stations([("metro_line", "S", 0, 0, False), ("valley_line_se", "T", 0, 0, False)])
+    cur, facts = pp.load_current(raw, frames, st, 2022)
+    assert facts["info_duplicated_accounts"] == 1
+    assert cur.filter(pl.col("account_number") == "1001")["legal"].to_list() == [None]
+    rep = pp.Report()
+    pp.block_h(rep, cur, facts, frames, 2022)
+    assert any(n.startswith("H1: 1 accounts appear more than once") for n in rep.notes)

@@ -271,6 +271,12 @@ def main(argv=None):
                    "(default: all)")
     p.add_argument("--no-history", action="store_true", help=f"skip the {HISTORICAL} years")
     args = p.parse_args(argv)
+    if args.no_current and args.only:
+        p.error("--only names current-only slices; it cannot go with --no-current")
+    if args.no_history and args.years:
+        p.error("--years names historical years; it cannot go with --no-history")
+    if args.no_history and args.no_current:
+        p.error("--no-history with --no-current downloads nothing")
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stderr)
     current = () if args.no_current else tuple(args.only or CURRENT_ONLY)
     try:

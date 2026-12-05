@@ -1122,21 +1122,26 @@ def ring_expr(stations, line, x=pl.col("rx"), y=pl.col("ry"), nbhd=pl.col("neigh
 
 
 def add_rings(df, stations, anchor):
-    """Ring columns from the ``anchor`` point (account_number, x15, y15) or, without one, the row's own."""
+    """Ring columns from the ``anchor`` point and neighbourhood (account_number, x15, y15, nbhd15) or,
+    without one, the row's own."""
     n = df.height
     out = (df.join(anchor, on="account_number", how="left")
            .with_columns(rx=pl.coalesce("x15", pl.when(pl.col("has_coords")).then(pl.col("x"))),
                          ry=pl.coalesce("y15", pl.when(pl.col("has_coords")).then(pl.col("y"))),
                          pos_source=pl.when(pl.col("x15").is_not_null()).then(pl.lit("position_year"))
                          .when(pl.col("has_coords")).then(pl.lit("own_year")).otherwise(pl.lit("none")))
-           .with_columns(*[ring_expr(stations, line) for line in LINES])
-           .drop("x15", "y15", "rx", "ry"))
+           # The DOWNTOWN test reads the same year as the point, so a relabel cannot move the ring.
+           .with_columns(*[ring_expr(stations, line, nbhd=pl.when(pl.col("x15").is_not_null())
+                                     .then(pl.col("nbhd15")).otherwise(pl.col("neighbourhood_name")))
+                           for line in LINES])
+           .drop("x15", "y15", "nbhd15", "rx", "ry"))
     reconcile("add_rings rows", out.height, n)
     return out
 
 
 def anchor_points(frames, position_year):
-    return frames[position_year].filter(pl.col("has_coords")).select("account_number", x15="x", y15="y")
+    return frames[position_year].filter(pl.col("has_coords")).select(
+        "account_number", x15="x", y15="y", nbhd15="neighbourhood_name")
 
 
 def by_ring(df, keys, label):
@@ -1216,6 +1221,7 @@ def load_current(raw_dir, frames, stations, position_year):
     both = cur.join(info.select("account_number", lat_i="latitude", lon_i="longitude"), on="account_number")
     facts = {"current_rows": cur.height, "current_distinct": cur["account_number"].n_unique(),
              "info_rows": info.height, "info_distinct": info["account_number"].n_unique(),
+             "info_duplicated_accounts": dup_info["account_number"].n_unique(),
              "in_both": len(ids_c & ids_i), "current_only": len(ids_c - ids_i), "info_only": len(ids_i - ids_c),
              "both_same_point": int(((both["latitude"] == both["lat_i"]) & (both["longitude"] == both["lon_i"])).sum())}
     uniq = info.join(dup_info.select("account_number").unique(), on="account_number", how="anti")
@@ -1242,8 +1248,11 @@ def match_current(cur, year_df):
     return cur.with_columns(match=how), y_only.height
 
 
-def block_h(rep, cur, facts, frames):
+def block_h(rep, cur, facts, frames, position_year=POSITION_YEAR):
     rep.block("H. How does the current roll join the history?")
+    if facts["info_duplicated_accounts"]:
+        rep.notes.append(f"H1: {facts['info_duplicated_accounts']} accounts appear more than once in dkk9-cj3x; "
+                         "they get no legal description, zoning, lot size or year built.")
     rep.table("H1", "Current roll (q7d6-ambg) against current property information (dkk9-cj3x)",
               "both files whole; 'same point' compares the latitude and longitude text", pl.DataFrame([facts]))
     rows, ring_parts = [], []
@@ -1258,17 +1267,18 @@ def block_h(rep, cur, facts, frames):
                      ("account", "legal", "address", "unmatched")}, "year_accounts_not_in_current": y_only})
         ring_parts.append(by_ring(residential(m), ["match"], f"H3 {y}").with_columns(year=pl.lit(y)))
     rep.table("H2", "Current accounts matched to a historical year", "current roll; a legal-description or "
-              "address match is to an account of that year that is not in the current roll; classes sum to "
+              "address match is to an account of that year that is not in the current roll, and one such account "
+              "can match several current accounts; classes sum to "
               "the current roll", pl.DataFrame(rows))
     h3 = pl.concat(ring_parts).select("year", "line", "ring", "match", "len")
-    rep.table("H3", "The same by ring", "residential current accounts; ring from the 2015 point, else the "
+    rep.table("H3", "The same by ring", f"residential current accounts; ring from the {position_year} point, else the "
               "current one; each line sums to the residential current accounts", h3,
               md=h3.filter((pl.col("year") == LAST_SOUND_YEAR) & pl.col("ring").cast(pl.String).is_in(STUDY_RINGS))
               .pivot(on="match", index=["line", "ring"], values="len").fill_null(0).sort("line", "ring"),
               note=f"Markdown shows the match to {LAST_SOUND_YEAR}.")
 
 
-def block_i(rep, frames, cur):
+def block_i(rep, frames, cur, position_year=POSITION_YEAR):
     rep.block("I. How bad are 2024 and 2025 where it matters?")
     if not INCOMPLETE_YEARS & set(frames):
         rep.notes.append("Block I skipped: no incomplete year is in the panel.")
@@ -1279,20 +1289,20 @@ def block_i(rep, frames, cur):
         if y not in frames:
             continue
         miss = base.join(frames[y].select("account_number"), on="account_number", how="anti")
-        rows.append({"year_missing_from": y, "in_2023_and_current": base.height, "missing": miss.height})
+        rows.append({"year_missing_from": y, f"in_{LAST_SOUND_YEAR}_and_current": base.height, "missing": miss.height})
         res = residential(base).with_columns(missing=pl.col("account_number").is_in(miss["account_number"].implode()))
         for line in LINES:
             g = res.group_by(pl.col(f"ring_{line}").alias("ring")).agg(
-                pl.len().alias("in_2023_and_current"), pl.col("missing").sum().alias("missing"))
-            reconcile(f"I2 {y} {line}", int(g["in_2023_and_current"].sum()), res.height)
+                pl.len().alias(f"in_{LAST_SOUND_YEAR}_and_current"), pl.col("missing").sum().alias("missing"))
+            reconcile(f"I2 {y} {line}", int(g[f"in_{LAST_SOUND_YEAR}_and_current"].sum()), res.height)
             parts.append(g.with_columns(line=pl.lit(line), year_missing_from=pl.lit(y)))
     rep.table("I1", f"Accounts in {LAST_SOUND_YEAR} and the current roll, missing from an incomplete year",
               "every account", pl.DataFrame(rows))
-    i2 = (pl.concat(parts).with_columns(share=(pl.col("missing") / pl.col("in_2023_and_current")).round(4))
-          .select("year_missing_from", "line", "ring", "in_2023_and_current", "missing", "share")
+    i2 = (pl.concat(parts).with_columns(share=(pl.col("missing") / pl.col(f"in_{LAST_SOUND_YEAR}_and_current")).round(4))
+          .select("year_missing_from", "line", "ring", f"in_{LAST_SOUND_YEAR}_and_current", "missing", "share")
           .sort("year_missing_from", "line", "ring"))
     rep.table("I2", "The same by ring", f"residential accounts in {LAST_SOUND_YEAR} and the current roll; ring from "
-              f"the 2015 point; each line sums to those accounts", i2,
+              f"the {position_year} point; each line sums to those accounts", i2,
               md=i2.filter(pl.col("ring").cast(pl.String).is_in(STUDY_RINGS)))
 
 
@@ -1327,7 +1337,7 @@ def block_j(rep, frames, stations, position_year):
     j2 = pl.concat(trans).select("line", f"ring_from_{position_year}", "ring_that_year", "account_years", "accounts") \
         .sort("line", "account_years", descending=[False, True])
     rep.table("J2", f"Where those accounts go: their {position_year} ring against another year's",
-              "account-years whose ring differs from the one their 2015 point gives", j2,
+              f"account-years whose ring differs from the one their {position_year} point gives", j2,
               total=int(j2["account_years"].sum()) if j2.height else 0)
 
 
@@ -1348,7 +1358,7 @@ def chain_present(first_ids, frames, years, maps):
     return set(c["acct0"])
 
 
-def block_k(rep, frames, turn, links):
+def block_k(rep, frames, turn, links, position_year=POSITION_YEAR):
     rep.block("K. Is there enough to study?")
     sound = [y for y in sorted(frames) if y <= LAST_SOUND_YEAR]
     first = residential(frames[sound[0]])
@@ -1374,7 +1384,8 @@ def block_k(rep, frames, turn, links):
         if b > LAST_SOUND_YEAR:
             continue
         flag_parts.append(change_flags(cont).select(
-            "account_number", rebuilt="chg_n_year_built", legal_changed="chg_legal", zoning_changed="chg_zoning",
+            "account_number", rebuilt=pl.col("chg_n_year_built") & pl.col("n_year_built").is_not_null()
+            & pl.col("n_year_built_t").is_not_null(), legal_changed="chg_legal", zoning_changed="chg_zoning",
             lot_over_5pct=pl.col("lot_smaller") | pl.col("lot_larger"),
             moved_over_25m=(pl.col("shift_m") > 25).fill_null(False)))
     flags = pl.concat(flag_parts).group_by("account_number").agg(pl.all().any())
@@ -1399,7 +1410,7 @@ def block_k(rep, frames, turn, links):
     k1 = k1.select("line", "ring", "group", *[c for c in k1.columns if c not in ("line", "ring", "group")]) \
         .sort("line", "ring", "group")
     rep.table("K1", "Accounts available to study, per line, ring and group",
-              f"{sound[0]} residential accounts by {sound[0]} group and ring (2015 point); 'present_by_*' counts "
+              f"{sound[0]} residential accounts by {sound[0]} group and ring ({position_year} point); 'present_by_*' counts "
               f"accounts followed to {sound[-1]} by account number alone, then adding one-to-one links by each key "
               "in turn, each keeping the links of the keys before it; flag columns count accounts present by account number that carry the flag in any pair; "
               f"neighbourhoods counted by {sound[0]} name. Counts only (rule 1)", k1, total=first.height,
@@ -1482,10 +1493,10 @@ def run(raw_dir=DEFAULT_RAW, out_dir=DEFAULT_OUT, known=None, stations_path=DEFA
     block_f(rep, frames); block_f_rings(rep, frames, position_year); done("F")
     block_g(rep, frames, turn); done("G")
     cur, facts = load_current(raw_dir, frames, stations, position_year)
-    block_h(rep, cur, facts, frames); done("H")
-    block_i(rep, frames, cur); done("I")
+    block_h(rep, cur, facts, frames, position_year); done("H")
+    block_i(rep, frames, cur, position_year); done("I")
     block_j(rep, frames, stations, position_year); done("J")
-    block_k(rep, frames, turn, links); done("K")
+    block_k(rep, frames, turn, links, position_year); done("K")
     rep.table("S2", "Figures reported by edmonton-tax-viz (checked, not enforced)",
               "2023, 2025 and the current roll; C1", taxviz_checks(rep, raw_dir, frames, rep.csvs["C1"]),
               section=0)

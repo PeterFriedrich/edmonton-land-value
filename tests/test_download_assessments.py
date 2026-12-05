@@ -287,3 +287,12 @@ def test_main_passes_the_slices_to_run(monkeypatch, tmp_path, argv, want):
     monkeypatch.setattr(da, "run", lambda out, years, current, history: seen.update(c=current, h=history))
     assert da.main(["--out-dir", str(tmp_path), *argv]) == 0
     assert (seen["c"], seen["h"]) == want
+
+
+@pytest.mark.parametrize("argv", [["--no-current", "--only", "property_info"],
+                                  ["--no-history", "--years", "2015"],
+                                  ["--no-history", "--no-current"]])
+def test_main_rejects_flags_that_cancel_each_other(tmp_path, argv):
+    with pytest.raises(SystemExit) as e:
+        da.main(["--out-dir", str(tmp_path), *argv])
+    assert e.value.code == 2
