@@ -338,3 +338,10 @@
 - Tests: `.venv/bin/python -m pytest tests -q` should give 310 passed, 1 skipped.
 - Profile: check `free -g` (~11 GB needed) and `/proc/loadavg`, then `.venv/bin/python -m src.profile_panel --out-dir output/profile` (~43 s). Panel: `.venv/bin/python -m src.build_panel` (~25 s, ~6 GB).
 - Disk: 6.1 GB free on 2026-12-05.
+
+### S16 addendum (after the handoff above; effort `high`, same model)
+- The owner asked how the work leads to something deployable. The answer given:
+  - The full v1 map needs T-16, T-1, T-5, T-6, T-7, T-8, then T-9, roughly 8–15 sessions.
+  - Layer 1 of `docs/SPEC_map_display.md` (observed hexagons) needs only the linked panel, which exists, and could ship in roughly 2–3 sessions. That would reorder T-9, which the backlog puts after the study.
+- **The owner chose to continue with T-16**, not the early observed map. The early map stays an option to raise again; it is not a TODO item.
+- Next steps are unchanged: §4 above (Sync reminder, then T-16).
