@@ -1,7 +1,7 @@
 line,station,fhxi_name,latitude,longitude,downtown_edge,source,read_on,note
 metro_line,MacEwan,MacEwan Station,,,yes,fhxi-cnhe (mean of platforms),2026-12-04,Downtown-edge station: docs/SPEC_event_study.md §4
 metro_line,Kingsway RAH,Kingsway RAH Station,,,no,fhxi-cnhe (mean of platforms),2026-12-04,
-metro_line,NAIT,,53.5657,-113.5043,no,docs/SPEC_event_study.md §4 (approximate point),2026-11-14,"Temporary NAIT station, 2015-09-06 to 2024-01-20; absent from fhxi-cnhe. APPROXIMATE: pin from a City source before T-6"
+metro_line,NAIT,,53.566013,-113.506136,no,"ETS GTFS stops.txt stop 1116 ""NAIT Station"" (City feed gtfs.edmonton.ca, feed_version 231214_0905, archived by OpenMobilityData 2023-12-15)",2026-12-05,"Temporary NAIT station, 2015-09-06 to 2024-01-20; absent from fhxi-cnhe. Same point in the 2021-11-25 feed; the 2016-06-03 feed has 53.566677,-113.504181 (149 m away, 82 m off the track); see data/DATA.md"
 valley_line_se,Mill Woods,Mill Woods Stop,,,no,fhxi-cnhe (mean of platforms),2026-12-04,
 valley_line_se,Grey Nuns,Grey Nuns Stop,,,no,fhxi-cnhe (mean of platforms),2026-12-04,
 valley_line_se,Millbourne/Woodvale,Millbourne Woodvale Stop,,,no,fhxi-cnhe (mean of platforms),2026-12-04,
