@@ -55,6 +55,14 @@ PLATFORMS = [("1", "A Station", 53.5 + 5 * D10, -113.5), ("2", "A Station", 53.5
              ("3", "B Stop", 53.65, -113.5)]
 
 
+def platforms():
+    return pl.DataFrame([{"lrt_stop_number": n, "lrt_stop_description": d, "latitude": f"{a:.7f}",
+                          "longitude": f"{o:.7f}", "location": None, "geometry_point": None, ":id": n}
+                         for n, d, a, o in PLATFORMS], schema={c: pl.String for c in
+                        ["lrt_stop_number", "lrt_stop_description", "latitude", "longitude", "location",
+                         "geometry_point", ":id"]})
+
+
 def _slice(raw_dir, key, dataset, name, df, year=None):
     df.write_parquet(raw_dir / name)
     return {"dataset": dataset, "file": name, "rows": df.height, "year": year,
@@ -74,12 +82,7 @@ def write_panel(raw_dir, years):
     slices["current"] = _slice(raw_dir, "current", "q7d6-ambg", "current_roll.parquet", fill(CURRENT_COLS))
     slices["property_info"] = _slice(raw_dir, "property_info", "dkk9-cj3x", "property_info.parquet",
                                      fill(INFO_COLS))
-    plat = pl.DataFrame([{"lrt_stop_number": n, "lrt_stop_description": d, "latitude": f"{a:.7f}",
-                          "longitude": f"{o:.7f}", "location": None, "geometry_point": None, ":id": n}
-                         for n, d, a, o in PLATFORMS], schema={c: pl.String for c in
-                        ["lrt_stop_number", "lrt_stop_description", "latitude", "longitude", "location",
-                         "geometry_point", ":id"]})
-    slices["lrt_stations"] = _slice(raw_dir, "lrt_stations", "fhxi-cnhe", "lrt_stations.parquet", plat)
+    slices["lrt_stations"] = _slice(raw_dir, "lrt_stations", "fhxi-cnhe", "lrt_stations.parquet", platforms())
     (raw_dir / "manifest.json").write_text(json.dumps({"slices": slices}))
     return slices
 
@@ -506,3 +509,139 @@ def test_f5_records_when_the_bareland_rule_finds_almost_nothing(alone, flagged):
     assert rep.csvs["F5"]["own_coordinate_lot_200m2_plus"].to_list() == [alone]
     assert "res_bareland_condo" not in rep.csvs["F2"]["group"].to_list()
     assert any(n.startswith("F5:") for n in rep.notes) is flagged
+
+
+# --- stage 2: stations, rings, the current roll, chains (spec blocks B, D, F, H–K) ----
+
+def _stations_dir(tmp_path, rows=None):
+    raw = tmp_path / "raw"
+    raw.mkdir(exist_ok=True)
+    platforms().write_parquet(raw / "lrt_stations.parquet")
+    return raw, write_stations(tmp_path / "stations.csv", rows)
+
+
+def test_load_stations_takes_the_platform_mean_and_typed_points(tmp_path):
+    raw, path = _stations_dir(tmp_path)
+    event, every = pp.load_stations(raw, path)
+    a = event.filter(pl.col("station") == "A").row(0, named=True)
+    assert a["key"] == "A Station" and a["origin"] == "fhxi-cnhe" and not a["downtown_edge"]
+    assert a["lat"] == pytest.approx(53.5 + 4 * D10)
+    edge = event.filter(pl.col("station") == "Edge").row(0, named=True)
+    assert edge["origin"] == "hand-kept" and edge["downtown_edge"]
+    assert sorted(every["key"]) == ["A Station", "B Stop", "Edge", "Far"]
+
+
+@pytest.mark.parametrize("bad,match", [
+    ("metro_line,A,Nowhere Station,,,no,test,2026-12-05,", "not a station in fhxi-cnhe"),
+    ("metro_line,A,A Station,53.5,-113.5,no,test,2026-12-05,", "both an fhxi-cnhe name and a typed point"),
+    ("metro_line,A,,53.5,,no,test,2026-12-05,", "no fhxi-cnhe name and no typed point"),
+    ("metro_line,A,A Station,,,maybe,test,2026-12-05,", "downtown_edge not yes/no"),
+    ("metro_line,A,A Station,,,no,,2026-12-05,", "no source"),
+])
+def test_load_stations_stops_on_a_bad_row(tmp_path, bad, match):
+    raw, path = _stations_dir(tmp_path, [bad, "valley_line_se,B,B Stop,,,no,test,2026-12-05,"])
+    with pytest.raises(pp.ProfileError, match=match):
+        pp.load_stations(raw, path)
+
+
+def test_load_stations_stops_on_a_line_with_only_edge_stations_or_a_repeat(tmp_path):
+    vl = "valley_line_se,B,B Stop,,,no,test,2026-12-05,"
+    raw, path = _stations_dir(tmp_path, ["metro_line,A,A Station,,,yes,test,2026-12-05,", vl])
+    with pytest.raises(pp.ProfileError, match="metro_line has no station outside the downtown edge"):
+        pp.load_stations(raw, path)
+    raw, path = _stations_dir(tmp_path, ["metro_line,A,A Station,,,no,test,2026-12-05,",
+                                         "metro_line,A again,A Station,,,no,test,2026-12-05,", vl])
+    with pytest.raises(pp.ProfileError, match="listed twice"):
+        pp.load_stations(raw, path)
+
+
+def _xy_stations(event, other=()):
+    """Stations already in metres: event rows (line, key, x, y, edge); other rows (key, x, y)."""
+    ev = pl.DataFrame(event, schema={"line": pl.String, "key": pl.String, "x": pl.Float64, "y": pl.Float64,
+                                     "downtown_edge": pl.Boolean}, orient="row")
+    ot = pl.DataFrame(list(other), schema={"key": pl.String, "x": pl.Float64, "y": pl.Float64}, orient="row")
+    return ev, pl.concat([ev.select("key", "x", "y"), ot])
+
+
+def _rings(stations, points, line="metro_line"):
+    df = pl.DataFrame(points, schema={"rx": pl.Float64, "ry": pl.Float64, "neighbourhood_name": pl.String},
+                      orient="row")
+    return df.select(pp.ring_expr(stations, line).cast(pl.String))[f"ring_{line}"].to_list()
+
+
+def test_ring_edges_are_inclusive_at_400_800_1600_and_5000():
+    st = _xy_stations([("metro_line", "S", 0, 0, False)])
+    pts = [(0, d, "A") for d in (0, 400, 400.5, 800, 800.5, 1600, 1600.5, 5000, 5000.5)]
+    assert _rings(st, pts) == ["0-400", "0-400", "400-800", "400-800", "800-1600", "800-1600",
+                               "comparison", "comparison", "beyond_5km"]
+
+
+def test_ring_order_no_position_downtown_edge_then_distance():
+    st = _xy_stations([("metro_line", "S", 0, 0, False), ("metro_line", "E", 0, -20000, True)])
+    pts = [(None, 0, pp.DOWNTOWN),     # no point beats downtown
+           (0, 0, pp.DOWNTOWN),        # downtown beats the 0-400 ring
+           (0, -15000, "A"),           # nearer the edge station than the line's own: dropped
+           (0, -10000, "A")]           # equally near both: not an edge-station account
+    assert _rings(st, pts) == ["no_position", "downtown", "edge_station", "beyond_5km"]
+
+
+def test_ring_near_other_station_uses_stations_off_this_line():
+    # T is another line's event station, O a station in no event list.
+    st = _xy_stations([("metro_line", "S", 0, 0, False), ("valley_line_se", "T", 3000, 0, False)],
+                      other=[("O", 0, 4000)])
+    pts = [(3000, 1000, "A"), (3000, 1601, "A"), (0, 3000, "A")]
+    assert _rings(st, pts) == ["near_other_station", "comparison", "near_other_station"]
+    # Valley Line SE's own station T is not "other" for its own line.
+    assert _rings(st, [(3000, 1000, "A")], line="valley_line_se") == ["800-1600"]
+
+
+def test_add_rings_uses_the_anchor_point_then_the_rows_own():
+    st = _xy_stations([("metro_line", "S", 0, 0, False), ("valley_line_se", "T", 0, 100000, False)])
+    df = pl.DataFrame({"account_number": ["1", "2", "3"], "x": [0.0, 0.0, None], "y": [3000.0, 3000.0, None],
+                       "has_coords": [True, True, False], "neighbourhood_name": ["A"] * 3})
+    anchor = pl.DataFrame({"account_number": ["1"], "x15": [0.0], "y15": [100.0]})
+    out = pp.add_rings(df, st, anchor)
+    assert out["ring_metro_line"].cast(pl.String).to_list() == ["0-400", "comparison", "no_position"]
+    assert out["pos_source"].to_list() == ["position_year", "own_year", "none"]
+
+
+def test_match_current_classes_only_against_accounts_not_in_the_current_roll():
+    cur = typed([acct("1", 2026, house_number="101"),
+                 acct("2", 2026, legal_description="Plan: 9 Lot: 9", house_number="108"),
+                 acct("3", 2026, house_number="108"),
+                 # Its legal description is account 1's, which is in the current roll: no match.
+                 acct("4", 2026, legal_description=LOT.format("1"), house_number="404")])
+    year = typed([acct("1", 2023, house_number="101"),
+                  acct("9", 2023, legal_description="Plan: 9 Lot: 9", house_number="909"),
+                  acct("8", 2023, house_number="108")])
+    m, y_only = pp.match_current(cur, year)
+    assert dict(m.select("account_number", "match").iter_rows()) == {
+        "1": "account", "2": "legal", "3": "address", "4": "unmatched"}
+    assert y_only == 2
+
+
+def test_chain_present_follows_a_one_to_one_successor_and_needs_every_year():
+    ids = {2021: ["a", "b", "c", "d", "e"], 2022: ["a", "b2", "d2"], 2023: ["a", "b2", "e"]}
+    frames = {y: pl.DataFrame({"account_number": v}) for y, v in ids.items()}
+    edges = pl.DataFrame({"v_acct": ["b", "d"], "a_acct": ["b2", "d2"]})
+    assert pp.chain_present(ids[2021], frames, [2021, 2022, 2023], {(2021, 2022): edges}) == {"a", "b"}
+    assert pp.chain_present(ids[2021], frames, [2021, 2022, 2023], {}) == {"a"}
+
+
+def test_k1_link_counts_are_cumulative_so_a_position_view_cannot_lose_a_link():
+    st = _xy_stations([("metro_line", "S", 0, 0, False), ("valley_line_se", "T", 0, 0, False)])
+    frames = {y: typed(r) for y, r in _panel().items()}
+    frames = {y: pp.add_rings(df, st, pp.anchor_points(frames, 2021)) for y, df in frames.items()}
+    turn = _turn(frames)
+    empty = pl.DataFrame(schema={"v_acct": pl.String, "a_acct": pl.String})
+    pos = f"plus_position_{pp.WORKING_RADIUS_M}m"
+    renumber = pl.DataFrame({"v_acct": ["3001"], "a_acct": ["3002"]})
+    # The renumbering is one-to-one by legal description; say a position edge merged it into a bigger case.
+    links = {(2021, 2022): {"one_to_one": {"legal": renumber, "legal_or_address": renumber, pos: empty}},
+             (2022, 2023): {"one_to_one": {"legal": empty, "legal_or_address": empty, pos: empty}}}
+    rep = pp.Report()
+    pp.block_k(rep, frames, turn, links)
+    k1 = rep.csvs["K1"].filter(pl.col("line") == "metro_line")
+    got = {v: int(k1[f"present_by_{v}"].sum()) for v in ("account", "legal", "legal_or_address", pos)}
+    # 9 residential 2021 accounts: 2001 misses 2022, 3001 is renumbered.
+    assert got == {"account": 8, "legal": 9, "legal_or_address": 9, pos: 9}
