@@ -28,6 +28,7 @@ Edmonton land value: model land values and estimate how much city investments (a
 - `docs/SPEC_map_display.md`: what the map shows for each kind of result: observed values on hexagons, estimates on rings in three states, the panel chart, the city-wide trend, and how the sibling map builds tiles. **Read before planning the map build or any output the map reads.**
 - `docs/SPEC_panel_profile.md`: what the profile of the raw assessment files must measure (account persistence, coordinate shifts, splits and renumberings, property groups, the current-roll join) and which linker decision each measurement feeds. Approved 2026-11-29 in two stages; stage 1 (blocks A–G) is built as `src/profile_panel.py`. **Read before writing or running the profile, and before writing the linker plan.**
 - `docs/SPEC_panel_linker.md`: the linker plan (T-3): link keys, splits and rebuilds, property groups, the fixed position, the current roll, 2024–25, and the output files, each with the profile evidence. Proposed 2026-12-05, waiting for the owner. **Read before building or changing `src/build_panel.py`, and before the event-study plan.**
+- `docs/SPEC_gates.md`: the gates plan (T-6): blinding, the estimator, weights, placebo draws, each gate as computed, and the inputs still missing (market areas from T-1). Proposed 2026-12-05, waiting for the owner. **Read before building `src/gates.py` or the event-study module.**
 - <`docs/SPEC_*.md`, `docs/ARCHITECTURE.md`, `docs/RUNBOOK.md` … add as they are written, one line each, with WHEN to read it>
 
 ## Token Efficiency
