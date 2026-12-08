@@ -345,3 +345,60 @@
   - Layer 1 of `docs/SPEC_map_display.md` (observed hexagons) needs only the linked panel, which exists, and could ship in roughly 2–3 sessions. That would reorder T-9, which the backlog puts after the study.
 - **The owner chose to continue with T-16**, not the early observed map. The early map stays an option to raise again; it is not a TODO item.
 - Next steps are unchanged: §4 above (Sync reminder, then T-16).
+
+# 2026-12-05 (S17): T-16 built (VLW + Capital Line South exclusion stations), PR #32 open
+
+## 0. Session Metadata
+- **Model:** Opus 5.5 (`claude-opus-5-5`); no model switch.
+- **Effort:** `high` (checked with `echo "$CLAUDE_EFFORT"`).
+- **Date / session #:** 2026-12-05, S17. S16–S12 are above in this file.
+
+## 1. Goal
+- **Project:** estimate how much city investments and major events contributed to Edmonton assessed values, on an interactive map.
+- **This session:** T-16: station points and dates for Valley Line West (and Capital Line South), so the comparison zone excludes them.
+
+## 2. Current State
+### ✅ Completed
+- **No open GitHub issues** at session start. PR #31 (S16 handoff) had merged; local `master` fast-forwarded to `75f7c87`.
+- **T-16 closed (in `TODO.md` Done + `docs/TODO_archive.md`). PR #32 `data/vlw-stops` → `master`, OPEN, CI `test` green.** Commit `f58630e`:
+  - `data/stations.csv`: +16 `valley_line_west` rows and +2 `capital_line_south` rows (Twin Brooks, Heritage Valley North), typed points, `downtown_edge` = no.
+    - Source: the Google My Maps maps embedded on `edmonton.ca/projects_plans/transit/valley-line-west` (`mid=1s78pE99lwGtjs8ZBqgEch3I9gjs`, folder "Valley Line: West") and `.../capital-line-south` (`mid=1zYff0Vgzfeg076BC4pYPOn1RkfPUKKw`, folder "LRT Infrastructure"), read as KML via `https://www.google.com/maps/d/kml?mid=<id>&forcekml=1`. KML sha256 is in each row's `source`.
+    - Phase 2's 3 Capital Line South concept stations were left out (not under construction).
+  - `src/profile_panel.py`: `EXCLUSION_LINES = ("valley_line_west", "capital_line_south")`. `load_stations()` accepts them; they stay in the first returned frame (so S4 lists them) but `ring_expr` filters by study line, so they only count as "other stations". New guards: a typed point named like an fhxi-cnhe station, and two typed points sharing a name (`every.unique("key")` would have silently dropped one). The report header no longer says VLW is not excluded.
+  - `src/events.py`: subjects `valley_line_west`, `capital_line_south`. `data/events.csv` +3 rows: `vlw_construction_start` (2021, confound), `cls_early_works` (2022, confound), `cls_major_construction` (2025-03..06, context). Both 2021/2022 rows are roll-ambiguous (`tests/test_events.py` count now 34 and the ambiguous set updated).
+  - **Owner decision:** Capital Line South's 2022–2024 early works count as under construction (matches Metro's `metro_row_preparation`). `docs/DECISIONS.md` row cites `test_committed_exclusion_lines_were_under_construction_by_2023` (reads the committed CSVs).
+  - Tests: 4 new in `tests/test_profile_panel.py` (exclusion station is only "other"; unknown line, fhxi-name clash, shared-name clash) + the committed-data guard. Each mutation-tested red (`$TMPDIR/pp.bak` approach, restored and `cmp`-checked).
+  - **Profile re-run** (exit 0, 37 s, RSS 10.3 GiB). 2015 residential comparison: Metro 25,619 → 21,633; Valley Line SE 46,038 → 45,683. Only `comparison`/`near_other_station` rings moved. C3/F6 diffs are the known non-deterministic row/tie order.
+  - Docs: `data/DATA.md` (stage-2 bullet + new "Exclusion-only stations (T-16)" bullet under §LRT), `docs/SPEC_event_study.md` §5 (other stations sentence), `docs/SPEC_events_table.md` §6, `docs/ASSUMPTIONS.md` A-3 (map points near built stops; UNVERIFIED, small).
+  - Verified before commit with `&&`: 315 passed, 1 skipped; every `scripts/check_*.py` exit 0; `python -m src.events` exit 0.
+
+### ⚠️ In Progress
+- None. PR #32 waits for the owner's merge.
+
+### ❌ Blocking Issues
+- None. **The owner owes Syncs** in the claude.ai Project (not confirmed done):
+  - from PR #29: `data/DATA.md`, `docs/SPEC_event_study.md`, `docs/SPEC_panel_linker.md`;
+  - after merging #32: `data/DATA.md`, `docs/SPEC_event_study.md`.
+
+## 3. Technical Learnings
+- **City project pages embed Google My Maps** with stop placemarks; the KML export works from this box (`allowed_domains: www.google.com`). `edmonton.ca` answers curl with a browser User-Agent and certifi's bundle. `/projects_plans/transit/valley-line-west-lrt` is 404; the right paths are `valley-line-west`, `capital-line-south`, `south-lrt-project-history`, `valley-line-lrt-mill-woods-to-lewis-farms`.
+- The VLW map is engagement-era: its "Proposed Changes" folder points are 33 m (124 St), 91 m (Jasper Place/156 St) and 39 m (Lewis Farms) from the stop points used.
+- `civic-docs-index` search returns JSON with key `title_only` (list) and `title_only_total`; it shows only 10 hits per query. VLW/CLS council reports exist but are all `not_acquired` (e.g. 176564 VLW report 2023-03-01; IIS00553 CLS 2021; IIS01679 CLS update 2023) — not needed this time.
+- Distances: Twin Brooks is 6.11 km from the nearest Valley Line SE station (edge of its comparison zone); Heritage Valley North and both CLS stations are > 6.6 km from Metro.
+- The repo root shows many untracked sandbox stubs (`.bashrc`, `.gitmodules`, `.claude/agents`, …); not ours, never `git add -A`.
+
+## 4. Next Steps (prioritized)
+1. **Check PR #32's state**; once merged confirm `git merge-base --is-ancestor f58630e origin/master`, then remind the owner to **press Sync** in the claude.ai Project:
+   - `data/DATA.md`
+   - `docs/SPEC_event_study.md`
+   - (and from PR #29, if not done) `docs/SPEC_panel_linker.md`
+2. **T-6: run the gates** in `docs/SPEC_event_study.md` §7 on the linked panel (precision, before-years, granularity, airport, composition) before any after-year estimate is looked at. Read the spec §7 and `docs/SPEC_panel_linker.md` first; it may need a plan (new module → propose first).
+3. Still open: the template update (`12893bf...7c43fbf`, 12 files, not evaluated); `docs/DATA_ISSUES.md` rows marked NOT SENT; a source for the current roll's assessment year; the profile's non-deterministic row order (C3, F6).
+4. **Housekeeping:** delete merged local branches `docs/handoff-s13`, `docs/handoff-s14`, `docs/handoff-s16b`, `feat/build-panel`, `data/nait-point` (and `data/vlw-stops`, `docs/handoff-s17` once merged). Scratch `$TMPDIR/t16/` (pages, KMLs, old profile) and `$TMPDIR/t15/` can be deleted.
+
+## 5. Restoration Procedure
+- `cd ~/edmonton-land-value`; `gh issue list --state open` as a bare call; `git fetch origin`.
+- Branch fresh: `git switch -c <name> --no-track origin/master`. Push with a bare `git push -u origin <name>`. PRs: write the body file with the Write tool, then a bare `gh pr create --body-file <file>`.
+- Tests: `.venv/bin/python -m pytest tests -q` → 315 passed, 1 skipped (on the PR #32 tree).
+- Profile: check `free -g` (~11 GB) and `/proc/loadavg`, then `.venv/bin/python -m src.profile_panel --out-dir output/profile` (~40 s). Panel: `.venv/bin/python -m src.build_panel` (~25 s, ~6 GB).
+- Disk: 6.2 GB free on 2026-12-05.
