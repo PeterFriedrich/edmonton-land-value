@@ -1,6 +1,6 @@
 # SPEC: the feasibility gates (`src/gates.py`, T-6)
 
-Written 2026-12-05 (S18). **Status: proposed, waiting for the owner's choices in §10. No code exists.** It turns the gates in `docs/SPEC_event_study.md` §7 into a build: what each gate computes, on which accounts, against which placebo band, and what it must never compute. The design choices of the event study itself (rings, comparison group, headline rolls, G1's ±3 points) are locked in `docs/DECISIONS.md` and are not reopened here.
+Written 2026-12-05 (S18). **Status: approved 2026-12-08: the owner took the recommended option in every §10 choice. No code exists yet.** It turns the gates in `docs/SPEC_event_study.md` §7 into a build: what each gate computes, on which accounts, against which placebo band, and what it must never compute. The design choices of the event study itself (rings, comparison group, headline rolls, G1's ±3 points) are locked in `docs/DECISIONS.md` and are not reopened here.
 
 **Read this before** building or changing `src/gates.py`, and before the event-study plan (T-7), which reuses its estimator and placebo draws.
 
@@ -140,6 +140,8 @@ Each is turned red by putting its bug back before it counts.
 - **`TODO.md`:** T-6 points here. If §10.1 is chosen as recommended, T-6 splits into a build-and-partial-run step and a full-run step after T-1.
 
 ## 10. The owner's choices
+
+**Answered 2026-12-08: the recommended option in all eight.** The rows are in `docs/DECISIONS.md` (2026-12-08) and `docs/ASSUMPTIONS.md` (A-3, A-4).
 
 1. **Order against T-1:** build the module now, run G3 and G5 now, and run G1, G2 and G4 once T-1's market-area table exists (recommended).
    - Or run every gate now on the comparison group as first written, then rerun after T-1. Turned down here: G2 would be seen under two comparison groups, which is the "run both" the owner rejected on 2026-11-16.
