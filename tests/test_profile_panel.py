@@ -3,6 +3,7 @@
 Every test builds synthetic years in tmp_path or in memory; none reads data/raw.
 """
 
+import datetime as dt
 import hashlib
 import json
 import sys
@@ -554,6 +555,47 @@ def test_load_stations_stops_on_a_line_with_only_edge_stations_or_a_repeat(tmp_p
                                          "metro_line,A again,A Station,,,no,test,2026-12-05,", vl])
     with pytest.raises(pp.ProfileError, match="listed twice"):
         pp.load_stations(raw, path)
+
+
+def test_exclusion_line_station_is_only_an_other_station(tmp_path):
+    raw, path = _stations_dir(tmp_path)
+    rows = path.read_text().splitlines()[1:] + ["valley_line_west,W,,53.6,-113.5,no,test,2026-12-05,"]
+    event, every = pp.load_stations(raw, write_stations(path, rows))
+    assert "W" in every["key"].to_list()
+    # No ring of its own; for a study line, an account 1 km from it is near another station.
+    w = event.filter(pl.col("key") == "W").row(0, named=True)
+    assert w["line"] == "valley_line_west"
+    ring = pl.DataFrame({"rx": [w["x"]], "ry": [w["y"] + 1000], "neighbourhood_name": ["A"]}).select(
+        pp.ring_expr((event, every), "valley_line_se").cast(pl.String)).item()
+    assert ring == "near_other_station"
+
+
+@pytest.mark.parametrize("extra,match", [
+    ("valley_line_east,W,,53.6,-113.5,no,test,2026-12-05,", "unknown line"),
+    ("valley_line_west,A Station,,53.6,-113.5,no,test,2026-12-05,", "named like an fhxi-cnhe station"),
+    ("valley_line_west,Far,,53.6,-113.5,no,test,2026-12-05,", "two typed points share a station name"),
+])
+def test_exclusion_line_rows_are_checked(tmp_path, extra, match):
+    raw, path = _stations_dir(tmp_path)
+    rows = path.read_text().splitlines()[1:] + [extra]
+    with pytest.raises(pp.ProfileError, match=match):
+        pp.load_stations(raw, write_stations(path, rows))
+
+
+def test_committed_exclusion_lines_were_under_construction_by_2023():
+    """docs/SPEC_event_study.md §5: a line's stations keep comparison accounts away only if it was
+    open or under construction within 2012–2023 (Capital Line South counts from its early works)."""
+    import csv
+    from src import events as ev
+    with open(pp.DEFAULT_STATIONS, encoding="utf8") as f:
+        lines = {r["line"] for r in csv.DictReader(f)} - set(pp.LINES)
+    assert lines == set(pp.EXCLUSION_LINES)
+    starts = {}
+    for r in ev.load_events():
+        if r["kind"] == "construction_start":
+            starts.setdefault(r["subject"], []).append(r["date_latest"])
+    for line in lines:
+        assert min(starts.get(line, [dt.date.max])) <= dt.date(2023, 12, 31), line
 
 
 def _xy_stations(event, other=()):

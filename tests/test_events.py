@@ -66,9 +66,10 @@ def test_a_range_that_spans_rolls_is_ambiguous():
 
 def test_committed_file_passes_its_guards():
     rows = ev.load_events()
-    assert len(rows) == 31
+    assert len(rows) == 34
     by_id = {r["event_id"]: r for r in rows}
-    assert {i for i, r in by_id.items() if ev.rolls(r)["roll_ambiguous"]} == {"metro_row_preparation"}
+    assert {i for i, r in by_id.items() if ev.rolls(r)["roll_ambiguous"]} == {
+        "metro_row_preparation", "vlw_construction_start", "cls_early_works"}
     assert {i for i, r in by_id.items() if r["role"] == "event"} == {
         "metro_open_restricted", "vlse_groundbreaking", "vlse_opening"}
 

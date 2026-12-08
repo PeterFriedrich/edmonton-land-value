@@ -99,6 +99,9 @@ TAXVIZ_MAX_SHIFT_M = 559
 
 # Rings: docs/SPEC_event_study.md §4–§5. Counts only (rule 1).
 LINES = ("metro_line", "valley_line_se")
+# Under construction within 2012–2023 but not studied: their stations only keep comparison accounts away
+# (docs/SPEC_event_study.md §5).
+EXCLUSION_LINES = ("valley_line_west", "capital_line_south")
 POSITION_YEAR = 2015
 DOWNTOWN = "DOWNTOWN"
 RING_INNER_M, RING_OUTER_M, SPILLOVER_M = 400, 800, 1600
@@ -1059,10 +1062,11 @@ def block_g(rep, frames, turn):
 # ---------------------------------------------------------------- stations and rings
 
 def load_stations(raw_dir, path):
-    """(event stations with line, key, x, y, downtown_edge; every station's key, x, y).
+    """(hand-kept stations with line, key, x, y, downtown_edge; every station's key, x, y).
 
     A station named in fhxi-cnhe takes the mean of its platforms; any other needs a
-    typed point. Stops the run when an event station has no point.
+    typed point. Stops the run when a station has no point. Stations of EXCLUSION_LINES
+    are listed in the first frame but get no rings: they count only as other stations.
     """
     hand = pl.read_csv(path, infer_schema_length=0)
     need = {"line", "station", "fhxi_name", "latitude", "longitude", "downtown_edge", "source", "read_on"}
@@ -1076,7 +1080,7 @@ def load_stations(raw_dir, path):
     rows = []
     for r in hand.iter_rows(named=True):
         where = f"{Path(path).name}: {r['line']} {r['station']}"
-        if r["line"] not in LINES or r["downtown_edge"] not in ("yes", "no") or not r["source"]:
+        if r["line"] not in LINES + EXCLUSION_LINES or r["downtown_edge"] not in ("yes", "no") or not r["source"]:
             raise ProfileError(f"{where}: unknown line, downtown_edge not yes/no, or no source")
         typed_point = bool(r["latitude"]) or bool(r["longitude"])
         if r["fhxi_name"]:
@@ -1088,12 +1092,17 @@ def load_stations(raw_dir, path):
         else:
             if not (r["latitude"] and r["longitude"]):
                 raise ProfileError(f"{where}: no fhxi-cnhe name and no typed point")
+            if r["station"] in fx:
+                raise ProfileError(f"{where}: a typed point named like an fhxi-cnhe station")
             lat, lon, key, origin = float(r["latitude"]), float(r["longitude"]), r["station"], "hand-kept"
         rows.append({"line": r["line"], "station": r["station"], "key": key, "lat": lat, "lon": lon,
                      "downtown_edge": r["downtown_edge"] == "yes", "origin": origin})
     event = pl.DataFrame(rows)
     if event.select("line", "key").is_duplicated().any():
         raise ProfileError(f"{Path(path).name}: a station is listed twice for one line")
+    # `every` keeps one point per key, so a typed point must not share its name.
+    if event.filter(pl.col("origin") == "hand-kept")["key"].is_duplicated().any():
+        raise ProfileError(f"{Path(path).name}: two typed points share a station name")
     for line in LINES:
         if event.filter((pl.col("line") == line) & ~pl.col("downtown_edge")).height == 0:
             raise ProfileError(f"{Path(path).name}: {line} has no station outside the downtown edge")
@@ -1517,8 +1526,8 @@ def run(raw_dir=DEFAULT_RAW, out_dir=DEFAULT_OUT, known=None, stations_path=DEFA
               f"{NBHD_MIN_ACCOUNTS}+ no-suite accounts); the spec's counts used an approximate NAIT point and "
               "may have placed stations differently", spec4_checks(rep, frames, position_year), section=0)
     ev = stations[0]
-    rep.table("S4", "Event stations used for the rings", "data/stations.csv; a station named in fhxi-cnhe is "
-              "the mean of its platforms", ev.select("line", "station", "origin", "downtown_edge",
+    rep.table("S4", "Stations from data/stations.csv", "a station named in fhxi-cnhe is the mean of its "
+              f"platforms; {' and '.join(EXCLUSION_LINES)} stations get no rings and count only as other stations", ev.select("line", "station", "origin", "downtown_edge",
                                                      pl.col("lat").round(6), pl.col("lon").round(6)), section=0)
     stamps = sorted({manifest["slices"][str(y)]["publisher_last_modified"] for y in years})
     cur_stamps = "; ".join(f"{k} {manifest['slices'][k]['publisher_last_modified']}" for k in CURRENT_FILES)
@@ -1531,7 +1540,7 @@ def run(raw_dir=DEFAULT_RAW, out_dir=DEFAULT_OUT, known=None, stations_path=DEFA
               "Tables by ring hold counts only (rule 1). Rings use straight-line distance from the "
               f"account's {position_year} point (its own year's point without one) to the line's nearest "
               "station; they are a count, not the study's assignment. The comparison zone is an upper bound: "
-              "Valley Line West stations are not excluded and the market-area rule is not applied.")
+              "the market-area rule is not applied.")
     rep.write(out_dir, header)
     log.info(json.dumps({"event": "wrote", "dir": str(out_dir), "tables": len(rep.csvs)}))
     return rep
