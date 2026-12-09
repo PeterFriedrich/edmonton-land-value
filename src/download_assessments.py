@@ -1,9 +1,12 @@
 """Download Edmonton assessment rolls into data/raw/, one parquet file per year.
 
 Pulls the historical panel ``qi6a-xuwt`` one assessment year at a time, plus
-three current-only datasets: the current roll ``q7d6-ambg``, the current
-property information ``dkk9-cj3x`` (legal description, floor area) and the LRT
-station platforms ``fhxi-cnhe``. Writes ``manifest.json`` beside them.
+six current-only datasets: the current roll ``q7d6-ambg``, the current
+property information ``dkk9-cj3x`` (legal description, floor area), the LRT
+station platforms ``fhxi-cnhe``, and three the gates need
+(docs/SPEC_gates.md §6): the LRT track geometry ``8r95-rjy4``, the Mature
+Neighbourhoods list ``gnzw-67i5`` and the 2019 neighbourhood boundaries
+``xu6q-xcmj``. Writes ``manifest.json`` beside them.
 
 Every value is kept as the text the API returned (SODA2 JSON sends numbers as
 strings); typing is the profile's and the linker's job, so nothing is coerced
@@ -52,7 +55,10 @@ CURRENT = "q7d6-ambg"
 # Manifest key -> (dataset, file). Each is one slice with no year.
 CURRENT_ONLY = {"current": (CURRENT, "current_roll.parquet"),
                 "property_info": ("dkk9-cj3x", "property_info.parquet"),
-                "lrt_stations": ("fhxi-cnhe", "lrt_stations.parquet")}
+                "lrt_stations": ("fhxi-cnhe", "lrt_stations.parquet"),
+                "lrt_tracks": ("8r95-rjy4", "lrt_tracks.parquet"),
+                "mature_neighbourhoods": ("gnzw-67i5", "mature_neighbourhoods.parquet"),
+                "neighbourhoods_2019": ("xu6q-xcmj", "neighbourhoods_2019.parquet")}
 # The server caps a request at 50,000 rows.
 PAGE_SIZE = 50_000
 # docs/DATA_ISSUES.md, row dated 2026-11-14.

@@ -1,0 +1,252 @@
+"""Guards for src/gates.py (docs/SPEC_gates.md §7), on a synthetic city."""
+
+import json
+import random
+
+import polars as pl
+import pytest
+
+from src import events as ev
+from src import gates as gt
+from src import profile_panel as pp
+
+LAT0, LON0 = 53.5, -113.5
+SPACING = 250
+HALF = 8000
+
+
+def ll(x, y):
+    return LAT0 + y / pp.M_PER_DEG_LAT, LON0 + x / pp.M_PER_DEG_LON
+
+
+def geo_line(pts):
+    return json.dumps({"type": "MultiLineString", "coordinates": [[[ll(x, y)[1], ll(x, y)[0]] for x, y in pts]]})
+
+
+def geo_square(x0, y0, x1, y1):
+    ring = [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)]
+    return json.dumps({"type": "MultiPolygon", "coordinates": [[[[ll(x, y)[1], ll(x, y)[0]] for x, y in ring]]]})
+
+
+STATIONS = [("metro_line", "ME", -7500, 7500, "yes"), ("metro_line", "M1", -3000, 3000, "no"),
+            ("metro_line", "M2", -3000, 1500, "no"), ("valley_line_se", "VE", 7500, 7500, "yes"),
+            ("valley_line_se", "V1", 3000, -3000, "no"), ("valley_line_se", "V2", 4500, -3000, "no")]
+AIRPORT = (-7000, -7000, -6000, -6000)
+
+
+def nbhd(x, y):
+    return f"N{(x + HALF) // 2000}_{(y + HALF) // 2000}"
+
+
+@pytest.fixture(scope="module")
+def city(tmp_path_factory):
+    d = tmp_path_factory.mktemp("city")
+    raw, proc = d / "raw", d / "processed"
+    raw.mkdir()
+    proc.mkdir()
+    lat, lon = ll(50_000, 50_000)
+    pl.DataFrame({"lrt_stop_description": ["Far Station"], "latitude": [str(lat)], "longitude": [str(lon)]}
+                 ).write_parquet(raw / "lrt_stations.parquet")
+    rows = []
+    for line, name, x, y, edge in STATIONS:
+        a, o = ll(x, y)
+        rows.append({"line": line, "station": name, "fhxi_name": "", "latitude": str(a), "longitude": str(o),
+                     "downtown_edge": edge, "source": "test", "read_on": "2026-12-08", "note": ""})
+    pl.DataFrame(rows).write_csv(d / "stations.csv")
+    pl.DataFrame({"the_geom": [geo_line([(-3000, 3000), (-3000, 1500)]), geo_line([(3000, -3000), (4500, -3000)])]}
+                 ).write_parquet(raw / "lrt_tracks.parquet")
+    names = sorted({nbhd(x, y) for x in range(-HALF, HALF + 1, SPACING) for y in range(-HALF, HALF + 1, SPACING)})
+    mature = [n for n in names if int(n[1:].split("_")[0]) < 4]  # the west half
+    pl.DataFrame({"neighbourh": [n.lower() for n in mature]}).write_parquet(raw / "mature_neighbourhoods.parquet")
+    pl.DataFrame({"descriptiv": ["Blatchford Area", "Elsewhere"],
+                  "the_geom": [geo_square(*AIRPORT), geo_square(0, 0, 100, 100)]}
+                 ).write_parquet(raw / "neighbourhoods_2019.parquet")
+    pl.DataFrame({"neighbourhood": names, "market_area": ["A" if n in mature else "B" for n in names],
+                  "submarket": ["s"] * len(names)}).write_csv(d / "market_areas.csv")
+
+    rng = random.Random(1)
+    acc, panel = [], []
+    i = 0
+    for x in range(-HALF, HALF + 1, SPACING):
+        for y in range(-HALF, HALF + 1, SPACING):
+            i += 1
+            pid = f"P{i:05d}"
+            a, o = ll(x + rng.uniform(-50, 50), y + rng.uniform(-50, 50))
+            acc.append({"panel_id": pid, "group_fixed": gt.GROUPS[i % 2], "first_roll": "2012",
+                        "unplaced": False, "present_2012_2023": True, "gap": i % 17 == 0,
+                        "linked_by_legal": False, "year_built_changed": False,
+                        "latitude": a, "longitude": o, "neighbourhood_fixed": nbhd(x, y)})
+            base = rng.uniform(200_000, 600_000)
+            yb = float(rng.choice([1940, 1955, 1970, 1985, 2000]))
+            for t in gt.ROLLS:
+                panel.append({"panel_id": pid, "assessment_year": t, "year_built": yb,
+                              "assessed_value": base * 1.02 ** (t - 2012) * rng.uniform(0.97, 1.03)})
+    pl.DataFrame(acc).write_parquet(proc / "accounts.parquet")
+    pl.DataFrame(panel).write_parquet(proc / "panel.parquet")
+    return d
+
+
+def _run(city, out, gates=gt.ALL_GATES, draws=30):
+    return gt.run(city / "processed", city / "raw", city / "stations.csv", out, city / "market_areas.csv",
+                  gates, draws)
+
+
+@pytest.fixture(scope="module")
+def sample(city):
+    rolls = gt.study_rolls(ev.load_events())
+    s, stations, _ = gt.load_sample(city / "processed", city / "raw", city / "stations.csv",
+                                    gt.load_market_areas(city / "market_areas.csv"))
+    return s, stations, rolls
+
+
+# ---------------------------------------------------------------- timing
+
+def test_rolls_from_events_equal_spec_section_3():
+    r = gt.study_rolls(ev.load_events())
+    assert r["metro_line"] == {"reference": 2016, "judged": [2012, 2013, 2014, 2015], "after_funding": []}
+    assert r["valley_line_se"] == {"reference": 2016, "judged": [2012, 2013, 2014], "after_funding": [2015]}
+    assert r["airport"] == {"reference": 2014, "rolls": [2015, 2016]}
+
+
+# ---------------------------------------------------------------- blinding
+
+def _perturbed(city, tmp_path):
+    s, _, _ = gt.load_sample(city / "processed", city / "raw", city / "stations.csv")
+    treated = s.filter(pl.any_horizontal([pl.col(f"ring_{l}").is_in(gt.TREATED) for l in pp.LINES]))["panel_id"]
+    p = pl.read_parquet(city / "processed" / "panel.parquet")
+    hit = pl.col("panel_id").is_in(treated.implode()) & (pl.col("assessment_year") >= 2017)
+    assert p.filter(hit).height > 0
+    alt = tmp_path / "alt"
+    (alt / "processed").mkdir(parents=True)
+    p.with_columns(assessed_value=pl.when(hit).then(pl.col("assessed_value") * 3).otherwise("assessed_value")
+                   ).write_parquet(alt / "processed" / "panel.parquet")
+    (alt / "processed" / "accounts.parquet").write_bytes((city / "processed" / "accounts.parquet").read_bytes())
+    for f in ("stations.csv", "market_areas.csv"):
+        (alt / f).write_bytes((city / f).read_bytes())
+    (alt / "raw").symlink_to(city / "raw")
+    return alt
+
+
+def test_treated_after_year_values_change_no_output_byte(city, tmp_path):
+    _run(city, tmp_path / "a")
+    _run(_perturbed(city, tmp_path), tmp_path / "b")
+    files = sorted(p.name for p in (tmp_path / "a").iterdir())
+    assert len(files) >= 8
+    for f in files:
+        assert (tmp_path / "a" / f).read_bytes() == (tmp_path / "b" / f).read_bytes(), f
+
+
+def test_blind_blanks_every_treated_value_after_the_reference(sample):
+    s, _, rolls = sample
+    b, n = gt.blind(s, rolls)
+    treated = pl.any_horizontal([pl.col(f"ring_{l}").is_in(gt.TREATED) for l in pp.LINES])
+    after = [f"v{y}" for y in gt.ROLLS if y > 2016]
+    assert n > 0
+    assert b.filter(treated).select(pl.sum_horizontal(pl.col(after).is_not_null())).sum().item() == 0
+    assert b.filter(treated)["v2016"].null_count() == 0
+
+
+# ---------------------------------------------------------------- estimator and weights
+
+def _acc(ids, v2012, v2016, v2017, yband="a", ma="A"):
+    return pl.DataFrame({"id": ids, "v2012": v2012, "v2016": v2016, "v2017": v2017, "yband": [yband] * len(ids),
+                         "market_area": [ma] * len(ids), "submarket": ["s"] * len(ids)})
+
+
+def test_estimator_equals_the_hand_worked_long_difference():
+    ring = _acc(["r1", "r2"], [10.0, 10.0], [10.0, 10.0], [10.3, 10.1])
+    comp = _acc(["c1", "c2", "c3"], [10.0, 10.0, 10.0], [10.0, 10.0, 10.0], [10.05, 10.15, None])
+    b = gt.betas(ring, comp, [2017], 2016).row(0, named=True)
+    assert b["beta"] == pytest.approx(0.2 - 0.1)
+    assert (b["n_ring"], b["n_comparison"], b["n_unmatched"]) == (2, 2, 0)  # c3 has no 2017 value
+
+
+def test_weights_match_the_ring_mix_and_drop_unmatched_cells_counted():
+    ring = pl.concat([_acc(["r1"], [10.0], [10.0], [10.4], "old"), _acc(["r2", "r3", "r4"], [10.0] * 3,
+                      [10.0] * 3, [10.0] * 3, "new"), _acc(["r5"], [10.0], [10.0], [11.0], "none_in_comp")])
+    comp = pl.concat([_acc(["c1"], [10.0], [10.0], [10.2], "old"),
+                      _acc([f"n{i}" for i in range(9)], [10.0] * 9, [10.0] * 9, [10.1] * 9, "new")])
+    b = gt.betas(ring, comp, [2017], 2016).row(0, named=True)
+    # Ring mix 1 old : 3 new, so the comparison is weighted 0.25 × 0.2 + 0.75 × 0.1, not its own 1 : 9.
+    assert b["beta"] == pytest.approx((0.4 + 0 + 0 + 0) / 4 - (0.25 * 0.2 + 0.75 * 0.1))
+    assert (b["n_ring"], b["n_unmatched"]) == (4, 1)
+
+
+def test_a_comparison_account_in_another_market_area_never_enters():
+    ring = _acc(["r1"], [10.0], [10.0], [10.3])
+    comp = _acc(["c1"], [10.0], [10.0], [10.1])
+    other = _acc(["c2"], [10.0], [10.0], [15.0], ma="B")
+    one = gt.betas(ring, comp, [2017], 2016, gt.MA_CELLS)
+    two = gt.betas(ring, pl.concat([comp, other]), [2017], 2016, gt.MA_CELLS)
+    assert one.equals(two)
+
+
+def test_g1_g2_g4_stop_with_a_named_error_without_the_market_area_table(city, tmp_path):
+    for gate in gt.NEEDS_MARKET_AREAS:
+        with pytest.raises(gt.MarketAreasMissing):
+            gt.run(city / "processed", city / "raw", city / "stations.csv", tmp_path, tmp_path / "none.csv",
+                   (gate,), 5)
+    gt.run(city / "processed", city / "raw", city / "stations.csv", tmp_path, tmp_path / "none.csv",
+           ("G3", "G5"), 5)
+
+
+# ---------------------------------------------------------------- placebo
+
+def test_pretend_stations_keep_their_distances_and_kind_and_repeat_by_seed(sample):
+    s, stations, _ = sample
+    event, every = stations
+    real = pl.concat([event.select("x", "y"), every.select("x", "y")]).rows()
+    for line in pp.LINES:
+        kinds = gt.station_kinds(s, stations, line)
+        d = gt.draw_stations(s, kinds, 40, 7)
+        assert d.equals(gt.draw_stations(s, kinds, 40, 7))
+        assert not d.equals(gt.draw_stations(s, kinds, 40, 8))
+        for _, st in d.group_by("draw"):
+            pts = st.select("x", "y").rows()
+            assert all(((a - c) ** 2 + (b - e) ** 2) ** 0.5 > gt.PLACEBO_MIN_FROM_REAL_M
+                       for a, b in pts for c, e in real)
+            assert all(((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5 >= gt.PLACEBO_MIN_APART_M
+                       for i, a in enumerate(pts) for b in pts[i + 1:])
+        pos = d.join(s.select("x", "y", "mature").unique(["x", "y"]), on=["x", "y"], how="left")
+        assert pos["mature_right"].null_count() == 0
+        assert (pos["mature"] == pos["mature_right"]).all()
+    assert gt.station_kinds(s, stations, "metro_line")["mature"].all()
+    assert not gt.station_kinds(s, stations, "valley_line_se")["mature"].any()
+
+
+# ---------------------------------------------------------------- G2 joint test
+
+def test_g2_joint_test_fails_above_and_passes_below_the_placebo_p95(monkeypatch):
+    rolls = {"metro_line": {"reference": 2016, "judged": [2012, 2013]},
+             "valley_line_se": {"reference": 2016, "judged": [2012]}}
+    placebo = pl.DataFrame([{"line": l, "group": g, "variant": v, "ring": r, "draw": d, "roll": t,
+                             "beta": (d - 50) / 1000}
+                            for l in pp.LINES for g in gt.GROUPS for v in ("all", "no_flag")
+                            for r in ("0-800", "0-400", "400-800") for d in range(100) for t in range(2012, 2016)])
+    for real, want in ((0.06, False), (0.02, True)):
+        monkeypatch.setattr(gt, "_real", lambda s, line, g, v: (pl.DataFrame(), pl.DataFrame()))
+        monkeypatch.setattr(gt, "betas", lambda ring, comp, years, ref, cells=None: pl.DataFrame(
+            {"roll": years, "reference": [ref] * len(years), "beta": [real] * len(years),
+             "n_ring": [1] * len(years), "n_unmatched": [0] * len(years), "n_comparison": [1] * len(years)}))
+        out = gt.g2(None, placebo, rolls).filter(pl.col("ring") == "joint")
+        assert out.height == 8 and out["pass"].to_list() == [want] * 8
+
+
+# ---------------------------------------------------------------- geometry and reconciliation
+
+def test_segment_distance_and_point_in_polygon():
+    segs = pl.DataFrame({"x1": [0.0], "y1": [0.0], "x2": [100.0], "y2": [0.0]})
+    pts = pl.DataFrame({"id": ["a", "b", "c", "d"], "x": [50.0, -30.0, 50.0, 50.0], "y": [40.0, 40.0, 500.0, 0.0]})
+    assert gt.distance_to_segments(pts, segs, 80).to_list() == [pytest.approx(40), pytest.approx(50), None,
+                                                                 pytest.approx(0)]
+    sq = pl.DataFrame({"x1": [0.0, 10, 10, 0], "y1": [0.0, 0, 10, 10], "x2": [10.0, 10, 0, 0], "y2": [0.0, 10, 10, 0]})
+    pts = pl.DataFrame({"id": ["in", "out"], "x": [5.0, 15.0], "y": [5.0, 5.0]})
+    assert gt.inside(pts, sq).to_list() == [True, False]
+
+
+def test_every_account_is_counted_once_per_line(sample):
+    s, _, _ = sample
+    t = gt.accounting(s)
+    for line in pp.LINES:
+        assert t.filter(pl.col("line") == line)["accounts"].sum() == s.height
+    assert {"0-400", "400-800", "comparison", "beside_tracks"} <= set(t["category"])
