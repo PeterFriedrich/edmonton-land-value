@@ -203,9 +203,10 @@ def test_pretend_stations_keep_their_distances_and_kind_and_repeat_by_seed(sampl
         assert not d.equals(gt.draw_stations(s, kinds, 40, 8))
         for _, st in d.group_by("draw"):
             pts = st.select("x", "y").rows()
-            assert all(((a - c) ** 2 + (b - e) ** 2) ** 0.5 > gt.PLACEBO_MIN_FROM_REAL_M
+            # Spec §3.4 numbers, typed here so a change to the constant turns this red.
+            assert all(((a - c) ** 2 + (b - e) ** 2) ** 0.5 > 1600
                        for a, b in pts for c, e in real)
-            assert all(((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5 >= gt.PLACEBO_MIN_APART_M
+            assert all(((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5 >= 800
                        for i, a in enumerate(pts) for b in pts[i + 1:])
         pos = d.join(s.select("x", "y", "mature").unique(["x", "y"]), on=["x", "y"], how="left")
         assert pos["mature_right"].null_count() == 0
@@ -223,7 +224,9 @@ def test_g2_joint_test_fails_above_and_passes_below_the_placebo_p95(monkeypatch)
                              "beta": (d - 50) / 1000}
                             for l in pp.LINES for g in gt.GROUPS for v in ("all", "no_flag")
                             for r in ("0-800", "0-400", "400-800") for d in range(100) for t in range(2012, 2016)])
-    for real, want in ((0.06, False), (0.02, True)):
+    # Placebo max |β| per draw is |d − 50| / 1000; its linear p95 is 0.04705 (position 94.05 of 100,
+    # between 0.047 and 0.048). p90 is 0.045 and p99 0.04901, so both values below flip there.
+    for real, want in ((0.0472, False), (0.0469, True)):
         empty = pl.DataFrame(schema={f"ring_{l}": pl.String for l in pp.LINES})
         monkeypatch.setattr(gt, "_real", lambda s, line, g, v: (empty, empty))
         monkeypatch.setattr(gt, "betas", lambda ring, comp, years, ref, cells=None: pl.DataFrame(
@@ -231,6 +234,7 @@ def test_g2_joint_test_fails_above_and_passes_below_the_placebo_p95(monkeypatch)
              "n_ring": [1] * len(years), "n_unmatched": [0] * len(years), "n_comparison": [1] * len(years)}))
         out = gt.g2(None, placebo, rolls).filter(pl.col("ring") == "joint")
         assert out.height == 8 and out["pass"].to_list() == [want] * 8
+        assert out["band_high"].to_list() == pytest.approx([0.04705] * 8)
 
 
 # ---------------------------------------------------------------- geometry and reconciliation
@@ -251,3 +255,55 @@ def test_every_account_is_counted_once_per_line(sample):
     for line in pp.LINES:
         assert t.filter(pl.col("line") == line)["accounts"].sum() == s.height
     assert {"0-400", "400-800", "comparison", "beside_tracks"} <= set(t["category"])
+
+
+# ---------------------------------------------------------------- gate thresholds (spec §4, §3.4, A-3)
+
+def _placebo(betas_by_draw, line="metro_line", group="res_house_like", variant="all"):
+    return pl.DataFrame([{"line": line, "group": group, "variant": variant, "ring": "0-800", "draw": d, "roll": t,
+                          "beta": b} for d, b in enumerate(betas_by_draw) for t in gt.HEADLINE_ROLLS])
+
+
+def test_g1_band_is_the_middle_95_percent_and_passes_within_3_points():
+    # 1,001 draws from −0.05 to 0.05 by 0.0001: the linear 2.5th and 97.5th percentiles are ∓0.0475.
+    out = gt.g1(_placebo([(d - 500) / 10_000 for d in range(1001)])).row(0, named=True)
+    assert (out["draws"], out["band_low"], out["band_high"]) == (1001, pytest.approx(-0.0475),
+                                                                 pytest.approx(0.0475))
+    assert out["pass"] is False
+    for b, want in ((0.03, True), (-0.03, True), (0.0301, False), (-0.0301, False)):
+        assert gt.g1(_placebo([b] * 10))["pass"].to_list() == [want]
+
+
+def _g3_city(spread):
+    # One before-year pair; neighbourhood A changes by 2 ± spread, B by −2 ± spread.
+    # Within-cell share = spread² / (spread² + 4): exactly 0.2 at spread 1.
+    x = [2 - spread, 2 + spread, -2 - spread, -2 + spread]
+    return pl.DataFrame({"status": ["sample"] * 4, "downtown": [False] * 4, "flagged": [False] * 4,
+                         "group_fixed": ["res_house_like"] * 4, "neighbourhood_fixed": ["A", "A", "B", "B"],
+                         **{f"ring_{l}": ["0-400"] * 4 for l in pp.LINES}, "v2012": [0.0] * 4, "v2013": x})
+
+
+def test_g3_merges_rings_only_below_a_20_percent_within_share():
+    rolls = {l: {"reference": 2013} for l in pp.LINES}
+    for spread, share, merge in ((1.0, 0.2, False), (0.9, 0.81 / 4.81, True)):
+        out = gt.g3(_g3_city(spread), rolls).filter(pl.col("group") == "pooled")
+        assert out["within_share"].to_list() == pytest.approx([share] * out.height)
+        assert out["merge_rings"].to_list() == [merge] * out.height
+
+
+def test_g5_passes_at_15_percent_flagged_and_fails_above():
+    for n, flagged, want in ((20, 3, True), (25, 4, False)):
+        s = pl.DataFrame({"status": ["sample"] * n, "downtown": [False] * n, "group_fixed": ["res_condo_unit"] * n,
+                          "neighbourhood_fixed": ["A"] * n, "flagged": [i < flagged for i in range(n)],
+                          **{f"ring_{l}": ["0-400"] * n for l in pp.LINES}})
+        out = gt.g5(s).filter((pl.col("group") == "res_condo_unit") & (pl.col("ring") == "0-800"))
+        assert out["pass"].to_list() == [want] * len(pp.LINES)
+
+
+def test_settings_equal_the_spec(sample):
+    # Settings with no pass/fail logic to test: A-3's tracks distance and spec §3.4's draw count.
+    assert (gt.TRACKS_M, gt.PLACEBO_DRAWS) == (60, 1000)
+    s, _, _ = sample
+    want = ((pl.col("group_fixed") == "res_house_like") & (pl.col("d_tracks") <= 60)).fill_null(False)
+    assert s.select((pl.col("beside_tracks") == want).all()).item()
+    assert s["beside_tracks"].any()
