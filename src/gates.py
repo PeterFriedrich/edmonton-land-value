@@ -262,7 +262,9 @@ def betas(ring, comp, years, ref, cells=("yband",)):
     agg = [x for t in years for x in (pl.col(f"d{t}").count().alias(f"n{t}"), pl.col(f"d{t}").mean().alias(f"m{t}"))]
     r = ring.with_columns(band.alias("vband"), *d).group_by(keys).agg(agg)
     c = comp.with_columns(band.alias("vband"), *d).group_by(keys).agg(agg)
-    j = r.join(c, on=keys, how="left", suffix="_c")
+    # Sorted so the Σ over cells runs in a fixed order: group_by's order is random, and the
+    # float sum would otherwise differ in the last bits between identical runs.
+    j = r.join(c, on=keys, how="left", suffix="_c").sort(keys)
     rows = []
     for t in years:
         ok = j.filter((pl.col(f"n{t}") > 0) & (pl.col(f"n{t}_c") > 0))

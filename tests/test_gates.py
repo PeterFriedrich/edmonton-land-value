@@ -224,7 +224,8 @@ def test_g2_joint_test_fails_above_and_passes_below_the_placebo_p95(monkeypatch)
                             for l in pp.LINES for g in gt.GROUPS for v in ("all", "no_flag")
                             for r in ("0-800", "0-400", "400-800") for d in range(100) for t in range(2012, 2016)])
     for real, want in ((0.06, False), (0.02, True)):
-        monkeypatch.setattr(gt, "_real", lambda s, line, g, v: (pl.DataFrame(), pl.DataFrame()))
+        empty = pl.DataFrame(schema={f"ring_{l}": pl.String for l in pp.LINES})
+        monkeypatch.setattr(gt, "_real", lambda s, line, g, v: (empty, empty))
         monkeypatch.setattr(gt, "betas", lambda ring, comp, years, ref, cells=None: pl.DataFrame(
             {"roll": years, "reference": [ref] * len(years), "beta": [real] * len(years),
              "n_ring": [1] * len(years), "n_unmatched": [0] * len(years), "n_comparison": [1] * len(years)}))
