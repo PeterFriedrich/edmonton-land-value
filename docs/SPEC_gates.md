@@ -102,7 +102,7 @@ Anything about after-year treated estimates, the event-study chart, dollar figur
 | Neighbourhood → market area and submarket | T-1 (map images in `2026_RES_Improved.pdf`) | G1, G2, G4 (every comparison group) |
 | Track geometry | `8r95-rjy4` | Beside-the-tracks exclusion in every estimate |
 | Mature neighbourhood names | `gnzw-67i5` | Placebo draws (G1, G2, G4) |
-| Former airport boundary | `xu6q-xcmj` (2019 neighbourhood boundaries; the polygons whose names match `BLATCHFORD AREA` and `EDMONTON MUNICIPAL AIRPORT` in the panel) | G4 |
+| Former airport boundary | `xu6q-xcmj` (2019 neighbourhood boundaries): the one polygon `descriptiv` = "Blatchford Area". The 2019 set has no "Edmonton Municipal Airport" polygon. The panel's 41 accounts under that name are all commercial, first on the 2012 roll, and all lie inside the Blatchford Area polygon (checked 2026-12-11), so the one polygon covers them. `AIRPORT_NAMES` in `src/gates.py` | G4 |
 | Valley Line West and Capital Line South stops | PR #32 | Placebo exclusions and comparison groups |
 
 The three open datasets are small. They are added to `src/download_assessments.py`, which already fetches `fhxi-cnhe` and `dkk9-cj3x`, with manifest entries. That is a change to an existing module, not a new one.
