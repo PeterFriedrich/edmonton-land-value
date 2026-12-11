@@ -78,6 +78,9 @@ class MarketAreasMissing(GateError):
 def study_rolls(rows):
     """Reference roll, judged before-years and reported after-funding years per line, and G4's rolls."""
     by_id = {r["event_id"]: ev.rolls(r)["first_affected_roll"] for r in rows}
+    for e in {*STUDY_EVENT.values(), *G2_CUTOFF_EVENT.values(), AIRPORT_EVENT}:
+        if by_id.get(e) is None:
+            raise GateError(f"data/events.csv: {e} is missing or its date range spans two rolls")
     out = {}
     for line, event_id in STUDY_EVENT.items():
         ref = by_id[event_id] - 1
@@ -127,7 +130,7 @@ def distance_to_segments(points, segs, max_m):
             .join(grid, on=["ix", "iy"])
             .with_columns(d=pp.dist_m(pl.col("x"), pl.col("y"), pl.col("x1") + t * dx, pl.col("y1") + t * dy))
             .group_by("id").agg(pl.col("d").min()).filter(pl.col("d") <= max_m))
-    return points.select("id").join(near, on="id", how="left")["d"]
+    return points.select("id").join(near, on="id", how="left", maintain_order="left")["d"]
 
 
 def inside(points, segs):
@@ -137,7 +140,7 @@ def inside(points, segs):
              & (x < (pl.col("x2") - pl.col("x1")) * (y - pl.col("y1")) / (pl.col("y2") - pl.col("y1")) + pl.col("x1")))
     hits = (points.select("id", "x", "y").join(segs, how="cross")
             .group_by("id").agg(cross.sum().alias("n")))
-    return points.select("id").join(hits, on="id", how="left")["n"].fill_null(0) % 2 == 1
+    return points.select("id").join(hits, on="id", how="left", maintain_order="left")["n"].fill_null(0) % 2 == 1
 
 
 # ---------------------------------------------------------------- sample
@@ -172,7 +175,10 @@ def load_sample(processed, raw, stations_path, market_areas=None):
         if f"v{y}" not in values.columns:
             values = values.with_columns(pl.lit(None, dtype=pl.Float64).alias(f"v{y}"))
 
-    mature = {n.upper() for n in pl.read_parquet(Path(raw) / "mature_neighbourhoods.parquet")["neighbourh"]}
+    names = pl.read_parquet(Path(raw) / "mature_neighbourhoods.parquet")["neighbourh"]
+    if names.null_count():
+        raise GateError(f"gnzw-67i5: {names.null_count()} mature neighbourhood rows have no name")
+    mature = {n.upper() for n in names}
     tracks = segments(pl.read_parquet(Path(raw) / "lrt_tracks.parquet")["the_geom"])
     nb = pl.read_parquet(Path(raw) / "neighbourhoods_2019.parquet")
     airport = nb.filter(pl.col("descriptiv").is_in(AIRPORT_NAMES))
@@ -291,7 +297,7 @@ def _with_ma(s):
 # ---------------------------------------------------------------- placebo
 
 def station_kinds(s, stations, line):
-    """Each core station of ``line`` with its kind: mature when most sample accounts within 800 m are."""
+    """Each core station of ``line`` with its kind: mature when at least half the sample accounts within 800 m are."""
     event, _ = stations
     core = event.filter((pl.col("line") == line) & ~pl.col("downtown_edge")).sort("station")
     pool = _estimable(s)
@@ -307,7 +313,8 @@ def station_kinds(s, stations, line):
 
 def draw_stations(s, kinds, n_draws, seed):
     """``n_draws`` sets of pretend stations, one per real core station, of its kind (§3.4)."""
-    pool = _estimable(s).filter(pl.col("d_real") > PLACEBO_MIN_FROM_REAL_M).sort("id")
+    # Market-area accounts only: a pretend ring is estimated against its own market area.
+    pool = _with_ma(_estimable(s)).filter(pl.col("d_real") > PLACEBO_MIN_FROM_REAL_M).sort("id")
     pools = {k: pool.filter(pl.col("mature") == k).select("x", "y").rows() for k in (True, False)}
     need = kinds["mature"].to_list()
     for k in set(need):
@@ -400,13 +407,18 @@ def g2(s, placebo, rolls):
                                      "band_low": py.quantile(BAND[0], "linear"),
                                      "band_high": py.quantile(BAND[1], "linear")})
                     if ring_name == "0-800":
-                        stat = real.filter(pl.col("roll").is_in(judged))["beta"].abs().max()
+                        jb = real.filter(pl.col("roll").is_in(judged))["beta"]
+                        stat = jb.abs().max()
                         pstat = (pr.filter(pl.col("roll").is_in(judged)).group_by("draw")
                                  .agg(pl.col("beta").abs().max())["beta"])
+                        p95 = pstat.quantile(G2_QUANTILE, "linear")
+                        # A judged year with no β fails the joint test rather than dropping out of the max.
+                        estimable = len(jb) - jb.null_count()
                         rows.append({"line": line, "group": g, "variant": v, "ring": "joint",
-                                     "roll": None, "reference": ref, "beta": stat,
-                                     "band_high": pstat.quantile(G2_QUANTILE, "linear"),
-                                     "pass": stat is not None and stat <= pstat.quantile(G2_QUANTILE, "linear")})
+                                     "roll": None, "reference": ref, "beta": stat, "band_high": p95,
+                                     "judged_estimable": estimable,
+                                     "pass": (estimable == len(judged) and stat is not None and p95 is not None
+                                              and stat <= p95)})
     return pl.DataFrame(rows, infer_schema_length=None).sort("line", "group", "variant", "ring", "roll",
                                                              nulls_last=True)
 

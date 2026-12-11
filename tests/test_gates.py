@@ -108,6 +108,15 @@ def test_rolls_from_events_equal_spec_section_3():
     assert r["airport"] == {"reference": 2014, "rolls": [2015, 2016]}
 
 
+def test_a_study_event_whose_dates_span_two_rolls_stops_with_a_named_error():
+    rows = [dict(r) for r in ev.load_events()]
+    for r in rows:
+        if r["event_id"] == gt.AIRPORT_EVENT:
+            r["date_latest"] = r["date_latest"].replace(year=r["date_latest"].year + 2)
+    with pytest.raises(gt.GateError, match=gt.AIRPORT_EVENT):
+        gt.study_rolls(rows)
+
+
 # ---------------------------------------------------------------- blinding
 
 def _perturbed(city, tmp_path):
@@ -215,6 +224,28 @@ def test_pretend_stations_keep_their_distances_and_kind_and_repeat_by_seed(sampl
     assert not gt.station_kinds(s, stations, "valley_line_se")["mature"].any()
 
 
+def test_pretend_stations_sit_only_on_accounts_with_a_market_area(sample):
+    s, stations, _ = sample
+    unmapped = pl.col("neighbourhood_fixed").str.ends_with("_0") | pl.col("neighbourhood_fixed").str.ends_with("_1")
+    s2 = s.with_columns(market_area=pl.when(unmapped).then(None).otherwise(pl.col("market_area")))
+    for line in pp.LINES:
+        d = gt.draw_stations(s2, gt.station_kinds(s2, stations, line), 40, 7)
+        pos = d.join(s2.select("x", "y", "market_area").unique(["x", "y"]), on=["x", "y"], how="left")
+        assert pos.height == d.height and pos["market_area"].null_count() == 0
+
+
+def test_a_mature_neighbourhood_row_without_a_name_stops_the_run(city, tmp_path):
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    for f in (city / "raw").iterdir():
+        (raw / f.name).write_bytes(f.read_bytes())
+    m = pl.read_parquet(raw / "mature_neighbourhoods.parquet")
+    pl.concat([m, pl.DataFrame({"neighbourh": [None]}, schema=m.schema)]).write_parquet(
+        raw / "mature_neighbourhoods.parquet")
+    with pytest.raises(gt.GateError, match="no name"):
+        gt.load_sample(city / "processed", raw, city / "stations.csv")
+
+
 # ---------------------------------------------------------------- G2 joint test
 
 def test_g2_joint_test_fails_above_and_passes_below_the_placebo_p95(monkeypatch):
@@ -235,6 +266,39 @@ def test_g2_joint_test_fails_above_and_passes_below_the_placebo_p95(monkeypatch)
         out = gt.g2(None, placebo, rolls).filter(pl.col("ring") == "joint")
         assert out.height == 8 and out["pass"].to_list() == [want] * 8
         assert out["band_high"].to_list() == pytest.approx([0.04705] * 8)
+
+
+def _g2_fixed_betas(monkeypatch, beta_for_roll):
+    empty = pl.DataFrame(schema={f"ring_{l}": pl.String for l in pp.LINES})
+    monkeypatch.setattr(gt, "_real", lambda s, line, g, v: (empty, empty))
+    monkeypatch.setattr(gt, "betas", lambda ring, comp, years, ref, cells=None: pl.DataFrame(
+        {"roll": years, "reference": [ref] * len(years), "beta": [beta_for_roll(y) for y in years],
+         "n_ring": [1] * len(years), "n_unmatched": [0] * len(years), "n_comparison": [1] * len(years)},
+        schema_overrides={"beta": pl.Float64}))
+
+
+def test_g2_fails_a_line_with_a_judged_year_it_could_not_estimate(monkeypatch):
+    rolls = {"metro_line": {"reference": 2016, "judged": [2012, 2013]},
+             "valley_line_se": {"reference": 2016, "judged": [2012]}}
+    placebo = pl.DataFrame([{"line": l, "group": g, "variant": v, "ring": "0-800", "draw": d, "roll": t,
+                             "beta": (d - 50) / 1000}
+                            for l in pp.LINES for g in gt.GROUPS for v in ("all", "no_flag")
+                            for d in range(100) for t in range(2012, 2016)])
+    _g2_fixed_betas(monkeypatch, lambda y: None if y == 2013 else 0.0)  # well inside the band
+    out = gt.g2(None, placebo, rolls).filter(pl.col("ring") == "joint")
+    metro = out.filter(pl.col("line") == "metro_line")
+    assert metro["pass"].to_list() == [False] * 4 and metro["judged_estimable"].to_list() == [1] * 4
+    assert out.filter(pl.col("line") == "valley_line_se")["pass"].to_list() == [True] * 4
+
+
+def test_g2_fails_without_crashing_when_no_placebo_draw_has_a_beta(monkeypatch):
+    rolls = {l: {"reference": 2016, "judged": [2012]} for l in pp.LINES}
+    placebo = pl.DataFrame([{"line": l, "group": g, "variant": v, "ring": "0-800", "draw": d, "roll": 2012,
+                             "beta": None} for l in pp.LINES for g in gt.GROUPS for v in ("all", "no_flag")
+                            for d in range(10)], schema_overrides={"beta": pl.Float64})
+    _g2_fixed_betas(monkeypatch, lambda y: 0.0)
+    out = gt.g2(None, placebo, rolls).filter(pl.col("ring") == "joint")
+    assert out["pass"].to_list() == [False] * 8
 
 
 # ---------------------------------------------------------------- geometry and reconciliation
