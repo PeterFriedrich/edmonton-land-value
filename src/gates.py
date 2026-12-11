@@ -531,7 +531,7 @@ def run(processed=DEFAULT_PROCESSED, raw=DEFAULT_RAW, stations_path=pp.DEFAULT_S
               f"Rolls: {json.dumps(rolls, sort_keys=True)}\n",
               f"Treated-ring values blanked after the reference roll: {blanked:,}. "
               f"Mature names: {len(mature)}, of which {s.filter('mature')['neighbourhood_fixed'].n_unique()} "
-              "match `neighbourhood_fixed`.\n"]
+              "hold a house-like or condo account.\n"]
     for name, t in tables.items():
         report.append(f"## {name}\n\n{pp.md_table(t, max_rows=80)}\n")
     (out / "gates_report.md").write_text("\n".join(report))
