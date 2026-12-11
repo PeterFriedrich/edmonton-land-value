@@ -46,7 +46,7 @@ the lines that pass.
 
 Closed items moved out of `## Open work` live in **`docs/TODO_archive.md`** — one line each below, reasoning there.
 
-- [x] **T-6. Build `src/gates.py` and run G3 and G5** — 2026-12-08 · `docs/TODO_archive.md`
+- [x] **T-6. Build `src/gates.py` and run G3 and G5** — 2026-12-11 · `docs/TODO_archive.md`
 
 - [x] **T-16. Valley Line West station points and dates, for the comparison zone.** — CLOSED 2026-12-05 · `docs/TODO_archive.md`
 
