@@ -75,13 +75,16 @@ def server():
     cur = [{k: v for k, v in r.items() if k != "assessment_year"} for r in _rows(2026, 4)]
     info = [{k: v for k, v in r.items() if k != "assessment_year"} for r in _rows(2027, 2)]
     stations = [{k: v for k, v in r.items() if k != "assessment_year"} for r in _rows(2028, 1)]
-    return FakeServer({da.HISTORICAL: hist, da.CURRENT: cur, "dkk9-cj3x": info, "fhxi-cnhe": stations})
+    gates = {d: [{k: v for k, v in r.items() if k != "assessment_year"} for r in _rows(2029, 1)]
+             for d in ("8r95-rjy4", "gnzw-67i5", "xu6q-xcmj")}
+    return FakeServer({da.HISTORICAL: hist, da.CURRENT: cur, "dkk9-cj3x": info, "fhxi-cnhe": stations, **gates})
 
 
 def test_happy_path_writes_every_slice_and_manifest(server, tmp_path):
     pq = pytest.importorskip("pyarrow.parquet")
     manifest = da.run(tmp_path, fetch_fn=server, page_size=3)
-    assert set(manifest["slices"]) == {"2012", "2013", "2024", "current", "property_info", "lrt_stations"}
+    assert set(manifest["slices"]) == {"2012", "2013", "2024", "current", "property_info", "lrt_stations",
+                                       "lrt_tracks", "mature_neighbourhoods", "neighbourhoods_2019"}
     assert (manifest["slices"]["property_info"]["rows"], manifest["slices"]["lrt_stations"]["dataset"]) == (
         2, "fhxi-cnhe")
     s = manifest["slices"]["2012"]
