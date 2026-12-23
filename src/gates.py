@@ -15,6 +15,7 @@ Usage:
 
 import argparse
 import json
+import math
 import random
 import sys
 from pathlib import Path
@@ -66,6 +67,7 @@ PLACEBO_MIN_FROM_REAL_M = 1600
 PLACEBO_MIN_APART_M = 800
 MAX_TRIES = 10_000
 GRID_M = 250
+THIN_POINTS = 10  # a weight cell with fewer comparison points is reported as thin
 NOT_AIRPORT_SIDE = "not_airport_side"  # ring_metro_line: would be comparison, but away from the airport
 AIRPORT_SIDE = (pl.col("d_airport") <= pp.SPILLOVER_M).fill_null(False)
 
@@ -162,6 +164,14 @@ def load_market_areas(path):
     return t.rename({"neighbourhood": "neighbourhood_fixed"})
 
 
+def load_airport_edges(raw):
+    nb = pl.read_parquet(Path(raw) / "neighbourhoods_2019.parquet")
+    airport = nb.filter(pl.col("descriptiv").is_in(AIRPORT_NAMES))
+    if airport.height != len(AIRPORT_NAMES):
+        raise GateError(f"xu6q-xcmj: expected polygons {AIRPORT_NAMES}, found {airport['descriptiv'].to_list()}")
+    return segments(airport["the_geom"])
+
+
 def load_sample(processed, raw, stations_path, market_areas=None):
     """(base accounts with every column the gates read, stations, mature names, blanked count)."""
     stations = pp.load_stations(raw, stations_path)
@@ -185,11 +195,7 @@ def load_sample(processed, raw, stations_path, market_areas=None):
         raise GateError(f"gnzw-67i5: {names.null_count()} mature neighbourhood rows have no name")
     mature = {n.upper() for n in names}
     tracks = segments(pl.read_parquet(Path(raw) / "lrt_tracks.parquet")["the_geom"])
-    nb = pl.read_parquet(Path(raw) / "neighbourhoods_2019.parquet")
-    airport = nb.filter(pl.col("descriptiv").is_in(AIRPORT_NAMES))
-    if airport.height != len(AIRPORT_NAMES):
-        raise GateError(f"xu6q-xcmj: expected polygons {AIRPORT_NAMES}, found {airport['descriptiv'].to_list()}")
-    airport_edges = segments(airport["the_geom"])
+    airport_edges = load_airport_edges(raw)
 
     x, y = _xy(pl.col("longitude"), pl.col("latitude"))
     s = (acc.sort("panel_id")
@@ -368,17 +374,58 @@ def g2_years(r):
     return r["judged"] + r["after_funding"]
 
 
-def placebo_stats(s, draws, line, rolls, groups=GROUPS, variants=("all", "no_flag")):
-    """β per draw, group, variant, ring and roll around pretend stations (§3.4)."""
+def core_points(stations, line):
+    return (stations[0].filter((pl.col("line") == line) & ~pl.col("downtown_edge")).sort("station")
+            .select("x", "y").rows())
+
+
+def move_zone(zone, pts):
+    """The airport's edges carried along with the stations: ``zone`` is (real station points, edges), and
+    the result lies beside ``pts`` as the airport lies beside the real line."""
+    real, edges = zone
+    (ax, ay), (bx, by), (px, py), (qx, qy) = real[0], real[-1], pts[0], pts[-1]
+    turn = math.atan2(qy - py, qx - px) - math.atan2(by - ay, bx - ax)
+    cos, sin = math.cos(turn), math.sin(turn)
+    mx, my, nx, ny = (ax + bx) / 2, (ay + by) / 2, (px + qx) / 2, (py + qy) / 2
+
+    def move(x, y):
+        return nx + (x - mx) * cos - (y - my) * sin, ny + (x - mx) * sin + (y - my) * cos
+    return [(*move(x1, y1), *move(x2, y2)) for x1, y1, x2, y2 in edges]
+
+
+def near_edges(edges, max_m):
+    """Within ``max_m`` of any edge. With 1,600 m this holds the airport's whole inside too."""
+    x, y, ds = pl.col("x"), pl.col("y"), []
+    for x1, y1, x2, y2 in edges:
+        dx, dy = x2 - x1, y2 - y1
+        t = (((x - x1) * dx + (y - y1) * dy) / (dx * dx + dy * dy)).clip(0, 1)
+        ds.append(pp.dist_m(x, y, x1 + t * dx, y1 + t * dy))
+    return pl.min_horizontal(ds) <= max_m
+
+
+def placebo_stats(s, draws, line, rolls, zone=None, groups=GROUPS, variants=("all", "no_flag")):
+    """β per draw, group, variant, ring and roll around pretend stations (§3.4).
+
+    The Metro Line needs ``zone`` (real station points, airport edges): its real comparison group is one
+    airport-side area, so each pretend set is compared inside the same shape moved beside it. Real
+    airport-side accounts are in no Metro draw: the real estimate cancels the closure, so its band must
+    not hold it.
+    """
+    if (line == "metro_line") != (zone is not None):
+        raise GateError(f"{line}: placebo draws need the airport zone for the Metro Line, and only for it")
     ref, g2_ref = rolls[line]["reference"], rolls[line]["g2_reference"]
     years = [y for y in ROLLS if y != ref]
     before = g2_years(rolls[line])
     base = _with_ma(_estimable(s))
+    if zone:
+        base = base.filter(~AIRPORT_SIDE)
     out = []
     for draw, st in draws.group_by("draw", maintain_order=True):
         dmin = pl.min_horizontal([pp.dist_m(pl.col("x"), pl.col("y"), pl.lit(a), pl.lit(b))
                                   for a, b in st.select("x", "y").rows()])
         dd = base.with_columns(dp=dmin).filter(pl.col("dp") <= pp.COMPARISON_MAX_M)
+        dd = dd.with_columns(in_zone=near_edges(move_zone(zone, st.select("x", "y").rows()), pp.SPILLOVER_M)
+                             if zone else pl.lit(True))
         for g in groups:
             for v in variants:
                 gs = dd.filter((pl.col("group_fixed") == g) & ((v == "all") | ~pl.col("flagged")))
@@ -390,13 +437,12 @@ def placebo_stats(s, draws, line, rolls, groups=GROUPS, variants=("all", "no_fla
                 if g2_ref != ref:
                     specs.append(("0-800", pl.col("dp") <= pp.RING_OUTER_M, before, g2_ref))
                 if line == "metro_line":
-                    # G4's band must hold neither an LRT effect nor the airport effect it is there to detect.
-                    wide = ((pl.col("dp") <= pp.SPILLOVER_M) & (pl.col("d_real") > PLACEBO_MIN_FROM_REAL_M)
-                            & ~AIRPORT_SIDE)
+                    # This ring can reach a real station's; those accounts carry LRT effects, not noise.
+                    wide = (pl.col("dp") <= pp.SPILLOVER_M) & (pl.col("d_real") > PLACEBO_MIN_FROM_REAL_M)
                     specs += [("0-1600", wide, rolls["airport"]["rolls"], rolls["airport"]["reference"]),
                               ("0-1600", wide, list(HEADLINE_ROLLS), ref)]
                 for ring_name, cond, ys, r in specs:
-                    b = betas(gs.filter(cond), comp.filter(~AIRPORT_SIDE) if ring_name == "0-1600" else comp,
+                    b = betas(gs.filter(cond), comp if ring_name == "0-1600" else comp.filter("in_zone"),
                               ys, r, MA_CELLS)
                     out.append(b.with_columns(draw=pl.lit(draw[0]), group=pl.lit(g), variant=pl.lit(v),
                                               ring=pl.lit(ring_name)))
@@ -565,6 +611,23 @@ def g5(s):
     return pl.DataFrame(rows)
 
 
+def thin_cells(s, cells):
+    """Per line and group, how many 0-800 m ring accounts are compared with fewer than THIN_POINTS
+    distinct points: one building's reassessment could then move the estimate."""
+    keys, rows = ["vband", *cells], []
+    for line in pp.LINES:
+        for g in GROUPS:
+            t = _estimable(s).filter(pl.col("group_fixed") == g)
+            ring, comp = t.filter(pl.col(f"ring_{line}").is_in(TREATED)), t.filter(pl.col(f"ring_{line}") == "comparison")
+            band = value_band(ring, comp).alias("vband")
+            c = comp.with_columns(band).group_by(keys).agg(points=pl.struct("x", "y").n_unique())
+            j = ring.with_columns(band).join(c, on=keys, how="left")["points"]
+            thin, none = (j < THIN_POINTS).sum(), j.null_count()
+            rows.append({"line": line, "group": g, "ring_accounts": len(j), "thin": thin, "unmatched": none,
+                         "thin_share": thin / len(j) if len(j) else None})
+    return pl.DataFrame(rows)
+
+
 def tracks_counts(s):
     rows = []
     for m in (*TRACKS_REPORTED_M[:1], TRACKS_M, *TRACKS_REPORTED_M[1:]):
@@ -591,7 +654,8 @@ def run(processed=DEFAULT_PROCESSED, raw=DEFAULT_RAW, stations_path=pp.DEFAULT_S
     s, blanked = blind(s, rolls)
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    tables = {"accounting": accounting(s), "beside_tracks": tracks_counts(s)}
+    tables = {"accounting": accounting(s), "beside_tracks": tracks_counts(s),
+              "thin_cells": thin_cells(s, MA_CELLS if need_ma else ("yband",))}
     if need_ma:
         tables["no_market_area"] = (_estimable(s).filter(pl.col("market_area").is_null())
                                     .group_by("group_fixed", "neighbourhood_fixed").len("accounts")
@@ -600,10 +664,11 @@ def run(processed=DEFAULT_PROCESSED, raw=DEFAULT_RAW, stations_path=pp.DEFAULT_S
         for i, line in enumerate(pp.LINES):
             k = station_kinds(s, stations, line)
             span = line_span(stations, line)
-            d = draw_stations(s, k, span, draws, seed + i)
+            zone = (core_points(stations, line), load_airport_edges(raw).rows()) if line == "metro_line" else None
+            d = draw_stations(s.filter(~AIRPORT_SIDE) if zone else s, k, span, draws, seed + i)
             kinds.append(k.with_columns(line=pl.lit(line), span_m=pl.lit(span)))
             all_draws.append(d.with_columns(line=pl.lit(line)))
-            placebo.append(placebo_stats(s, d, line, rolls))
+            placebo.append(placebo_stats(s, d, line, rolls, zone))
         placebo = pl.concat(placebo)
         tables["station_kinds"] = pl.concat(kinds)
         placebo.sort(pl.all()).write_parquet(out / "placebo_draws.parquet")

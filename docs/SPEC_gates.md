@@ -30,7 +30,7 @@ The before-years and reference roll are not typed. They are read from `data/even
 - Rings are `ring_expr` on the fixed position and `neighbourhood_fixed`, so downtown and the downtown-edge rule apply exactly as in the profile.
 - **Beside the tracks:** accounts whose fixed position is within the §10.7 distance of the track geometry (`8r95-rjy4`) are left out of every gate estimate and counted, as they will be left out of the headline (spec §5, houses only; the condo guides have no LRT term, so condos are not flagged).
 - **Flagged accounts** (spec §4): not present in every roll 2012–2023, a `gap`, `linked_by_legal`, or `year_built_changed`. They stay in. Each gate estimate is also computed without them and reported beside it (§10.3).
-- **Airport side:** the Metro Line's comparison accounts are those within 1,600 m of the former airport (§10.8), because nearly every treated account is (2026-12-23). The rest are labelled `not_airport_side` in `ring_metro_line` and counted. This applies to G2 and G3 and to the headline (T-7). G4 compares against the `not_airport_side` accounts, and placebo draws keep their own comparison groups.
+- **Airport side:** the Metro Line's comparison accounts are those within 1,600 m of the former airport (§10.8), because nearly every treated account is (2026-12-23). The rest are labelled `not_airport_side` in `ring_metro_line` and counted. This applies to G2 and G3 and to the headline (T-7). G4 compares against the `not_airport_side` accounts. The report counts, per line and group, the treated accounts compared with fewer than 10 distinct points (`thin_cells`).
 - **Market area:** comparison accounts must share the treated accounts' market area and submarket (`docs/DECISIONS.md`, 2026-11-16). This needs T-1's membership table (§6).
 
 ### 3.2 Estimator
@@ -66,6 +66,7 @@ Spec §6: pretend stations, the same model, and the middle 95% of the estimates 
   - Pretend stations in one draw are at least 800 m apart, so their inner rings do not merge.
   - A draw that fails these is redrawn. The redraw count is reported.
 - **Spacing** (2026-12-23): no two stations in a draw are farther apart than the real line's own two farthest core stations (Metro 977 m, Valley Line SE 9.2 km). Stations scattered over the city average out local shocks that a real line's neighbouring stations share, which makes the band too narrow. They are placed one at a time in random order.
+- **Metro Line draws mirror the airport side** (2026-12-23): the airport's outline is moved and turned with the pretend stations, and their comparison group is cut to within 1,600 m of it, as the real one is. Real airport-side accounts are in no Metro draw, because the real estimate cancels the closure and its band must not hold it. G4's band keeps the whole 1.6–5 km comparison group, as G4 does.
 - Each draw's comparison group follows the same rule around its pretend stations (1.6–5 km, more than 1.6 km from any real station, same market area), with weights set as in §3.3.
 - 1,000 draws per line and group, with a fixed seed. The report gives the band from the first 500 beside the band from all 1,000, so its stability shows.
 - **Room** *[measured]*: 64 mature neighbourhoods have accounts more than 1.6 km from every station, holding 35,370 house-like and 6,795 condo accounts.
@@ -126,6 +127,7 @@ Each is turned red by putting its bug back before it counts.
 - **G2 reference:** a funding shift from the 2015 roll leaves the judged years at zero and shows in 2015 and 2016.
 - **G4 headline:** an airport effect that starts after 2016 fails the gate.
 - **Airport side:** no account away from the airport enters a Metro Line estimate.
+- **Moved zone:** it keeps its place beside the pretend stations, and accounts outside it do not enter a Metro Line draw.
 - **G4 band:** an airport effect or a real station's effect never enters it, and an airport-side account near another line's station is not in G4.
 - **Block similarity:** never above 1, and pairs at one point do not count.
 - **Spacing:** no pretend set is wider than its real line.

@@ -34,6 +34,14 @@ STATIONS = [("metro_line", "ME", -7500, 7500, "yes"), ("metro_line", "M1", -3000
 AIRPORT = (-4500, -2500, -3500, -1500)  # its 1,600 m zone overlaps the Metro Line's comparison zone
 
 
+# The Metro Line's core stations by name and the airport's edges, as placebo_stats takes them. The fixture's
+# metres are offsets from (LON0, LAT0); the module's are absolute, so shift them.
+_OX, _OY = LON0 * pp.M_PER_DEG_LON, LAT0 * pp.M_PER_DEG_LAT
+_A = [(AIRPORT[0], AIRPORT[1]), (AIRPORT[2], AIRPORT[1]), (AIRPORT[2], AIRPORT[3]), (AIRPORT[0], AIRPORT[3])]
+ZONE = ([(-3000 + _OX, 3000 + _OY), (-3000 + _OX, 1500 + _OY)],
+        [(a[0] + _OX, a[1] + _OY, b[0] + _OX, b[1] + _OY) for a, b in zip(_A, _A[1:] + _A[:1])])
+
+
 def nbhd(x, y):
     return f"N{(x + HALF) // 2000}_{(y + HALF) // 2000}"
 
@@ -359,6 +367,46 @@ def test_the_metro_line_is_compared_only_with_airport_side_accounts(sample):
         assert b["beta"].to_list() == pytest.approx([0.0, 0.0])
 
 
+def test_the_moved_zone_keeps_its_place_beside_the_stations():
+    real, edges = [(0.0, 0.0), (0.0, 1000.0)], [(500.0, 0.0, 500.0, 1000.0)]
+    assert gt.move_zone((real, edges), real)[0] == pytest.approx(edges[0])
+    # The pretend pair points east instead of north: a zone to the real pair's right is now to the south.
+    moved = gt.move_zone((real, edges), [(5000.0, 0.0), (6000.0, 0.0)])
+    assert moved[0] == pytest.approx((5000.0, -500.0, 6000.0, -500.0))
+
+
+def test_metro_placebo_sets_are_compared_only_inside_their_own_moved_zone(sample):
+    s, _, rolls = sample
+    pts = [(-5000 + _OX, 5000 + _OY), (-5000 + _OX, 3500 + _OY)]  # the real pair moved 2 km each way
+    draws = pl.DataFrame([{"draw": 0, "x": x, "y": y} for x, y in pts])
+    d = pl.min_horizontal([pp.dist_m(pl.col("x"), pl.col("y"), pl.lit(x), pl.lit(y)) for x, y in pts])
+    box = (pl.col("x") - _OX).is_between(-6500 - 1600, -5500 + 1600) & (
+        pl.col("y") - _OY).is_between(-500 - 1600, 500 + 1600)
+    t = _shifted(_flat(s), (d > 1600) & ~box, 2014, 1.0)
+    b = gt.placebo_stats(t, draws, "metro_line", rolls, ZONE).filter(pl.col("ring") == "0-800")["beta"].drop_nulls()
+    assert b.len() > 0 and b.abs().max() < 1e-9
+
+
+def test_metro_placebo_bands_hold_no_airport_effect_on_any_ring(sample):
+    s, _, rolls = sample
+    near = (pl.col("d_airport") <= 1600).fill_null(False)
+    pts = [(-3000 + _OX, 0 + _OY), (-3000 + _OX, 1500 + _OY)]  # the first is inside the airport zone
+    draws = pl.DataFrame([{"draw": 0, "x": x, "y": y} for x, y in pts])
+    b = gt.placebo_stats(_shifted(_flat(s), near, 2014, 1.0), draws, "metro_line", rolls, ZONE)["beta"].drop_nulls()
+    assert b.len() > 0 and b.abs().max() < 1e-9
+
+
+def test_thin_cells_counts_ring_accounts_compared_with_few_points():
+    def rows(ring, yband, n, points):
+        return [{"status": "sample", "downtown": False, "group_fixed": "res_condo_unit", "yband": yband, "v2012": 10.0,
+                 "x": float(i % points), "y": 0.0, **{f"ring_{l}": ring for l in pp.LINES}} for i in range(n)]
+    s = pl.DataFrame(rows("0-400", "old", 3, 3) + rows("comparison", "old", 90, 9)
+                     + rows("0-400", "new", 5, 5) + rows("comparison", "new", 10, 10) + rows("0-400", "none", 2, 2))
+    out = gt.thin_cells(s, ("yband",)).filter(pl.col("group") == "res_condo_unit")
+    assert out["ring_accounts"].to_list() == [10, 10]
+    assert out["thin"].to_list() == [3, 3] and out["unmatched"].to_list() == [2, 2]
+
+
 # ---------------------------------------------------------------- G4 airport
 
 def test_g4_fails_on_an_airport_effect_that_only_shows_by_the_headline_rolls(sample):
@@ -369,7 +417,7 @@ def test_g4_fails_on_an_airport_effect_that_only_shows_by_the_headline_rolls(sam
     assert gt._estimable(s).filter(near).height > 0
     for size, want in ((0.0, True), (0.2, False)):
         t = _shifted(_flat(s), near, 2018, size)
-        out = gt.g4(t, gt.placebo_stats(t, draws, "metro_line", rolls), rolls)
+        out = gt.g4(t, gt.placebo_stats(t, draws, "metro_line", rolls, ZONE), rolls)
         early = out.filter(pl.col("window") == "2015-2016")
         late = out.filter(pl.col("window") == "headline")
         assert early.height == 2 * len(gt.GROUPS) * 2 and early["pass"].all()
@@ -384,7 +432,7 @@ def test_g4_band_holds_no_airport_effect(sample):
     # Every set has a station inside the airport zone, the worst case for the band.
     at = s.filter(pl.col("d_airport") == 0).sort("id").select("x", "y").row(0)
     draws = pl.DataFrame([{"draw": d, "x": x, "y": y} for d in range(3) for x, y in (at, (at[0] + 1200, at[1]))])
-    b = gt.placebo_stats(_shifted(_flat(s), near, 2015, 1.0), draws, "metro_line", rolls).filter(
+    b = gt.placebo_stats(_shifted(_flat(s), near, 2015, 1.0), draws, "metro_line", rolls, ZONE).filter(
         pl.col("ring") == "0-1600")["beta"].drop_nulls()
     assert b.len() > 0 and b.abs().max() < 1e-9
 
@@ -397,7 +445,7 @@ def test_g4_leaves_out_airport_accounts_near_any_real_station(sample):
     other = airport & (pl.col("x") < s.filter(airport)["x"].median())
     t = s.with_columns(d_real=pl.when(other).then(500.0).otherwise(pl.col("d_real")))
     t = _shifted(_flat(t), other, 2017, 1.0)
-    out = gt.g4(t, gt.placebo_stats(t, draws, "metro_line", rolls), rolls)
+    out = gt.g4(t, gt.placebo_stats(t, draws, "metro_line", rolls, ZONE), rolls)
     assert out["beta"].null_count() == 0 and out["beta"].abs().max() < 1e-9
 
 
@@ -406,7 +454,7 @@ def test_g4_pretend_ring_leaves_out_accounts_near_real_stations(sample):
     draws = gt.draw_stations(s, gt.station_kinds(s, stations, "metro_line"), 1500.001, 20, 1)
     # Accounts near a real station jump; a pretend 0-1,600 m ring that kept them would move.
     t = _shifted(_flat(s), pl.col("d_real") <= 1600, 2015, 1.0)
-    b = gt.placebo_stats(t, draws, "metro_line", rolls).filter(pl.col("ring") == "0-1600")["beta"]
+    b = gt.placebo_stats(t, draws, "metro_line", rolls, ZONE).filter(pl.col("ring") == "0-1600")["beta"]
     assert b.drop_nulls().len() > 0 and b.drop_nulls().abs().max() < 1e-9
 
 
