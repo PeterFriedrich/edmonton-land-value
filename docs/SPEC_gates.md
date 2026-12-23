@@ -1,6 +1,6 @@
 # SPEC: the feasibility gates (`src/gates.py`, T-6)
 
-Written 2026-12-05 (S18). **Status: approved 2026-12-08: the owner took the recommended option in every §10 choice. No code exists yet.** It turns the gates in `docs/SPEC_event_study.md` §7 into a build: what each gate computes, on which accounts, against which placebo band, and what it must never compute. The design choices of the event study itself (rings, comparison group, headline rolls, G1's ±3 points) are locked in `docs/DECISIONS.md` and are not reopened here.
+Written 2026-12-05 (S18). **Status: approved 2026-12-08: the owner took the recommended option in every §10 choice. Built as `src/gates.py` (T-6); amended 2026-12-23 after the audit (`docs/FINDINGS_event_study_gates.md`): G2's reference, G4's windows, placebo spacing, G3's block similarity, the last year-built band.** It turns the gates in `docs/SPEC_event_study.md` §7 into a build: what each gate computes, on which accounts, against which placebo band, and what it must never compute. The design choices of the event study itself (rings, comparison group, headline rolls, G1's ±3 points) are locked in `docs/DECISIONS.md` and are not reopened here.
 
 **Read this before** building or changing `src/gates.py`, and before the event-study plan (T-7), which reuses its estimator and placebo draws.
 
@@ -47,7 +47,7 @@ The per-account log changes against 2016 are computed once into one wide table (
 Spec §5: comparison accounts are weighted so their mix of 2012 value band and year-built band matches the ring's.
 
 - **Value bands:** quintiles of the ring's own 2012 assessed values, per line and group.
-- **Year-built bands:** before 1946, 1946–1960, 1961–1975, 1976–1990, 1991–2011, unknown.
+- **Year-built bands:** before 1946, 1946–1960, 1961–1975, 1976–1990, 1991 and later, unknown. Accounts built in 2012 join the last band; they show no partial-assessment jump (approved 2026-12-23).
 - Comparison weight in a cell = the ring's share of accounts in that cell ÷ the comparison group's share. A ring account in a cell with no comparison account is left out of that estimate and counted.
 - Weights are set separately for each ring and for each placebo draw, against its own comparison group.
 
@@ -64,6 +64,7 @@ Spec §6: pretend stations, the same model, and the middle 95% of the estimates 
   - Each pretend station is more than 1.6 km from every real station open or under construction in 2012–2023, including the exclusion-only Valley Line West and Capital Line South stops (PR #32).
   - Pretend stations in one draw are at least 800 m apart, so their inner rings do not merge.
   - A draw that fails these is redrawn. The redraw count is reported.
+- **Spacing** (2026-12-23): no two stations in a draw are farther apart than the real line's own two farthest core stations (Metro 977 m, Valley Line SE 9.2 km). Stations scattered over the city average out local shocks that a real line's neighbouring stations share, which makes the band too narrow. They are placed one at a time in random order.
 - Each draw's comparison group follows the same rule around its pretend stations (1.6–5 km, more than 1.6 km from any real station, same market area), with weights set as in §3.3.
 - 1,000 draws per line and group, with a fixed seed. The report gives the band from the first 500 beside the band from all 1,000, so its stability shows.
 - **Room** *[measured]*: 64 mature neighbourhoods have accounts more than 1.6 km from every station, holding 35,370 house-like and 6,795 condo accounts.
@@ -73,9 +74,9 @@ Spec §6: pretend stations, the same model, and the middle 95% of the estimates 
 | Gate | Computed as | Pass rule |
 |---|---|---|
 | **G1 Precision** | For the 0–800 m ring: the placebo distribution of the headline (mean of β for 2022 and 2023), per line and group. | Both ends of the middle 95% lie within ±3 percentage points (§10.5). |
-| **G2 Before-years** | β for the 0–800 m ring in each before-year (Metro 2012–2015, Valley Line SE 2012–2014; Valley Line SE 2015 reported as "after funding"), per group. The same statistic over the placebo draws. | **One joint test per line and group** (§10.6): the largest absolute before-year β lies within the 95th percentile of the placebo draws' largest absolute before-year β. Each year's own band and the 0–400 and 400–800 m rings are reported beside it. |
-| **G3 Granularity** | The yearly log change of each account for the before-year pairs 2012→2013 … 2015→2016, over the line's rings to 1,600 m and its comparison accounts. The share of its variance that lies within neighbourhood × group × pair cells. | Reported. Below 20%, rings 0–400 and 400–800 are merged and no distance gradient is published. |
-| **G4 Airport** | Accounts 0–1,600 m from the former airport boundary (§10.8) and more than 1,600 m from every Metro Line station, against the Metro Line's comparison group, with 2014 as the reference roll (the last before `airport_closes` first touches 2015). β for 2015 and 2016. Band: the Metro placebo draws' 0–1,600 m ring on the same rolls and reference. | Neither β lies outside its band. |
+| **G2 Before-years** | β for the 0–800 m ring in each before-year, per group, against the last roll before the line's G2 event: Metro 2012–2015 against 2016; Valley Line SE 2012–2013 against **2014**, with 2015 and 2016 reported as "after funding" (2026-12-23). Against 2016, a funding effect would sit in the reference and show, reversed, in the judged years. The same statistic over the placebo draws. | **One joint test per line and group** (§10.6): the largest absolute judged β lies within the 95th percentile of the placebo draws' largest absolute judged β. Each year's own band and the 0–400 and 400–800 m rings are reported beside it. A pass is weak evidence: a drift too small to fail can keep growing (T-7 reports how large it would have to be). |
+| **G3 Granularity** | The yearly log change of each account for the before-year pairs 2012→2013 … 2015→2016, over the line's rings to 1,600 m and its comparison accounts. The share of its variance that lies within neighbourhood × group × pair cells. | Reported. Below 20%, rings 0–400 and 400–800 are merged and no distance gradient is published. A share of 20% or more **does not support a gradient by itself**: it also counts renovations and corrections. The similarity of accounts in the same 200 m block (0 none, 1 full; changes clipped at the 1st and 99th percentiles) is reported beside it (2026-12-23). |
+| **G4 Airport** | Accounts 0–1,600 m from the former airport boundary (§10.8) and more than 1,600 m from every Metro Line station, against the Metro Line's comparison accounts outside that zone, over two windows (2026-12-23): β for 2015 and 2016 against 2014, the last roll before `airport_closes`; and the **headline** (mean of 2022 and 2023) against 2016. By the ramp, the first window can show only about 12% and 32% of a closure effect, and the headline carries all of it. Band: the Metro placebo draws' 0–1,600 m ring on the same rolls and reference, without accounts within 1,600 m of a real station. | None of the three lies outside its band, per group. |
 | **G5 Composition** | The share of flagged accounts (§3.1) in the 0–800 m ring, per line and group. | At most 15%; above that, every published estimate carries the flag. |
 
 What follows from the results is spec §7's table, unchanged.
@@ -121,6 +122,9 @@ Each is turned red by putting its bug back before it counts.
   - every pretend station is more than 1.6 km from every real station, at least 800 m from the others in its draw, and in a neighbourhood of its real station's kind;
   - the same seed gives the same draws.
 - **G2 joint test:** on fixtures, a line whose largest before-year β is above the placebo draws' 95th percentile fails, and one below passes.
+- **G2 reference:** a funding shift from the 2015 roll leaves the judged years at zero and shows in 2015 and 2016.
+- **G4 headline:** an airport effect that starts after 2016 fails the gate.
+- **Spacing:** no pretend set is wider than its real line.
 - **Market area:** a comparison account in another market area never enters. While T-1's table is missing, G1, G2 and G4 stop with a named error, never a silent fallback.
 - **Reconciliation:** every sample account is counted once per line in the report, in a ring, in the comparison group or under a named exclusion.
 

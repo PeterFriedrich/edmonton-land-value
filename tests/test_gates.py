@@ -209,9 +209,9 @@ def test_pretend_stations_keep_their_distances_and_kind_and_repeat_by_seed(sampl
     real = pl.concat([event.select("x", "y"), every.select("x", "y")]).rows()
     for line in pp.LINES:
         kinds = gt.station_kinds(s, stations, line)
-        d = gt.draw_stations(s, kinds, 40, 7)
-        assert d.equals(gt.draw_stations(s, kinds, 40, 7))
-        assert not d.equals(gt.draw_stations(s, kinds, 40, 8))
+        d = gt.draw_stations(s, kinds, gt.line_span(stations, line), 40, 7)
+        assert d.equals(gt.draw_stations(s, kinds, gt.line_span(stations, line), 40, 7))
+        assert not d.equals(gt.draw_stations(s, kinds, gt.line_span(stations, line), 40, 8))
         for _, st in d.group_by("draw"):
             pts = st.select("x", "y").rows()
             # Spec §3.4 numbers, typed here so a change to the constant turns this red.
@@ -234,7 +234,7 @@ def test_pretend_stations_sit_only_on_accounts_with_a_market_area(sample):
     unmapped = pl.col("neighbourhood_fixed").str.ends_with("_0") | pl.col("neighbourhood_fixed").str.ends_with("_1")
     s2 = s.with_columns(market_area=pl.when(unmapped).then(None).otherwise(pl.col("market_area")))
     for line in pp.LINES:
-        d = gt.draw_stations(s2, gt.station_kinds(s2, stations, line), 40, 7)
+        d = gt.draw_stations(s2, gt.station_kinds(s2, stations, line), gt.line_span(stations, line), 40, 7)
         pos = d.join(s2.select("x", "y", "market_area").unique(["x", "y"]), on=["x", "y"], how="left")
         assert pos.height == d.height and pos["market_area"].null_count() == 0
 
@@ -320,7 +320,7 @@ def test_a_funding_effect_shows_in_the_after_funding_rolls_and_not_in_the_judged
     s, stations, rolls = sample
     treated = pl.col("ring_valley_line_se").is_in(gt.TREATED)
     s = _shifted(_flat(s), treated, 2015, 0.05)
-    placebo = gt.placebo_stats(s, gt.draw_stations(s, gt.station_kinds(s, stations, "valley_line_se"), 5, 1),
+    placebo = gt.placebo_stats(s, gt.draw_stations(s, gt.station_kinds(s, stations, "valley_line_se"), 1500, 5, 1),
                                "valley_line_se", rolls)
     metro = placebo.with_columns(line=pl.lit("metro_line"))
     out = gt.g2(s, pl.concat([placebo, metro]), rolls).filter(
@@ -347,7 +347,7 @@ def test_g2_reads_only_placebo_rows_on_its_own_reference(monkeypatch):
 
 def test_g4_fails_on_an_airport_effect_that_only_shows_by_the_headline_rolls(sample):
     s, stations, rolls = sample
-    draws = gt.draw_stations(s, gt.station_kinds(s, stations, "metro_line"), 20, 1)
+    draws = gt.draw_stations(s, gt.station_kinds(s, stations, "metro_line"), 1500.001, 20, 1)
     near = (pl.col("d_airport") <= 1600).fill_null(False)
     # The fixture's airport is beyond the Metro comparison zone's market area rows only if this is empty.
     assert gt._estimable(s).filter(near).height > 0
@@ -365,7 +365,7 @@ def test_g4_fails_on_an_airport_effect_that_only_shows_by_the_headline_rolls(sam
 
 def test_g4_pretend_ring_leaves_out_accounts_near_real_stations(sample):
     s, stations, rolls = sample
-    draws = gt.draw_stations(s, gt.station_kinds(s, stations, "metro_line"), 20, 1)
+    draws = gt.draw_stations(s, gt.station_kinds(s, stations, "metro_line"), 1500.001, 20, 1)
     # Accounts near a real station jump; a pretend 0-1,600 m ring that kept them would move.
     t = _shifted(_flat(s), pl.col("d_real") <= 1600, 2015, 1.0)
     b = gt.placebo_stats(t, draws, "metro_line", rolls).filter(pl.col("ring") == "0-1600")["beta"]
