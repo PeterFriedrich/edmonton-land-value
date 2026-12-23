@@ -140,6 +140,8 @@ A. **Valley Line SE: which before-years count as clean.** The spec's gate G2 tes
 
 B. **Metro Line: say "opening with restricted service" everywhere,** and add the service history to the confounds (recommended). The alternative is a second estimate dated from full-speed service (February 2017), which has nine months of clean service before restrictions returned and is not worth a design of its own.
 
+**A amended 2026-12-23:** G2 for this line is measured against 2014 and judged on 2012–2013; groundbreaking and the 2016 headline reference stay (`docs/FINDINGS_event_study_gates.md` F2).
+
 C. **The file is `data/events.csv` with the columns in §3** (recommended), or another layout.
 
 ## 8. Order of work

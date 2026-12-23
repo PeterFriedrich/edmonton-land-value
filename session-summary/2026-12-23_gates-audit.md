@@ -47,3 +47,17 @@
 - Tests: `.venv/bin/python -m pytest tests -q` (about 45 s).
 - Push and `gh` only as bare calls; PR bodies through `--body-file`.
 - No background processes running. Disk: 107 GB free.
+
+## 6. Update, same session: the fixes, on branch `feat/gates-audit-fixes`
+- PR #42 (audit) merged as `83b05e1`; `41a3a87` confirmed on `origin/master`.
+- **The owner approved (2026-12-23):** the proposed fixes in T-20, T-21 and T-22, and T-18 items 1 and 2. T-18 items 3 to 9 were not ruled on.
+- **Design being built in `src/gates.py`:**
+  - `study_rolls` adds `g2_reference` = min(reference, G2 cutoff roll − 1): 2016 for Metro, 2014 for Valley Line SE. Judged: 2012–2015 and 2012–2013. `after_funding`: 2015 and 2016. `placebo_stats`, `g1` and `g2` match rows on `reference`.
+  - `g4` adds a `window` column: `2015-2016` (against 2014, each roll in its own band, as before) and `headline` (mean of 2022 and 2023 against 2016). The pretend 0–1,600 m ring drops accounts within 1,600 m of a real station.
+  - `draw_stations`: every pair in a set is at least 800 m apart and no farther apart than the real line's span.
+  - `g3` adds `block_similarity` (200 m blocks). The 20% rule is unchanged.
+- **Guards were written first in `tests/test_gates.py`:** 7 red on the old code.
+- **Done:** code, specs, `docs/DECISIONS.md` rows, T-20 and T-22 closed. Every new guard was broken on purpose or seen red on the old code.
+- **`/code-review medium`: 4 findings, all fixed with tests.** G4's band could hold the airport effect; G4 could read another line's effect; block similarity could pass 1; it paired units in one building (this also corrected F4 in the findings doc).
+- **PR:** see `gh pr list`; it changes synced specs, so after the merge press Sync for `docs/SPEC_gates.md`, `docs/SPEC_event_study.md` and `docs/SPEC_events_table.md`. It waits for the owner.
+- **Open question for the owner (rest of T-21):** which homes the Metro Line is compared with: airport-side only (recommended), all, or none from the airport side. Settle it before G1, G2 or G4 run.

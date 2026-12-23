@@ -103,8 +103,10 @@ def sample(city):
 
 def test_rolls_from_events_equal_spec_section_3():
     r = gt.study_rolls(ev.load_events())
-    assert r["metro_line"] == {"reference": 2016, "judged": [2012, 2013, 2014, 2015], "after_funding": []}
-    assert r["valley_line_se"] == {"reference": 2016, "judged": [2012, 2013, 2014], "after_funding": [2015]}
+    assert r["metro_line"] == {"reference": 2016, "g2_reference": 2016, "judged": [2012, 2013, 2014, 2015],
+                               "after_funding": []}
+    assert r["valley_line_se"] == {"reference": 2016, "g2_reference": 2014, "judged": [2012, 2013],
+                                   "after_funding": [2015, 2016]}
     assert r["airport"] == {"reference": 2014, "rolls": [2015, 2016]}
 
 
@@ -207,15 +209,18 @@ def test_pretend_stations_keep_their_distances_and_kind_and_repeat_by_seed(sampl
     real = pl.concat([event.select("x", "y"), every.select("x", "y")]).rows()
     for line in pp.LINES:
         kinds = gt.station_kinds(s, stations, line)
-        d = gt.draw_stations(s, kinds, 40, 7)
-        assert d.equals(gt.draw_stations(s, kinds, 40, 7))
-        assert not d.equals(gt.draw_stations(s, kinds, 40, 8))
+        d = gt.draw_stations(s, kinds, gt.line_span(stations, line), 40, 7)
+        assert d.equals(gt.draw_stations(s, kinds, gt.line_span(stations, line), 40, 7))
+        assert not d.equals(gt.draw_stations(s, kinds, gt.line_span(stations, line), 40, 8))
         for _, st in d.group_by("draw"):
             pts = st.select("x", "y").rows()
             # Spec §3.4 numbers, typed here so a change to the constant turns this red.
             assert all(((a - c) ** 2 + (b - e) ** 2) ** 0.5 > 1600
                        for a, b in pts for c, e in real)
             assert all(((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5 >= 800
+                       for i, a in enumerate(pts) for b in pts[i + 1:])
+            # Both fixture lines' core stations are 1,500 m apart: a set is never wider than its line.
+            assert all(((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5 <= 1500.001
                        for i, a in enumerate(pts) for b in pts[i + 1:])
         pos = d.join(s.select("x", "y", "mature").unique(["x", "y"]), on=["x", "y"], how="left")
         assert pos["mature_right"].null_count() == 0
@@ -229,7 +234,7 @@ def test_pretend_stations_sit_only_on_accounts_with_a_market_area(sample):
     unmapped = pl.col("neighbourhood_fixed").str.ends_with("_0") | pl.col("neighbourhood_fixed").str.ends_with("_1")
     s2 = s.with_columns(market_area=pl.when(unmapped).then(None).otherwise(pl.col("market_area")))
     for line in pp.LINES:
-        d = gt.draw_stations(s2, gt.station_kinds(s2, stations, line), 40, 7)
+        d = gt.draw_stations(s2, gt.station_kinds(s2, stations, line), gt.line_span(stations, line), 40, 7)
         pos = d.join(s2.select("x", "y", "market_area").unique(["x", "y"]), on=["x", "y"], how="left")
         assert pos.height == d.height and pos["market_area"].null_count() == 0
 
@@ -249,9 +254,9 @@ def test_a_mature_neighbourhood_row_without_a_name_stops_the_run(city, tmp_path)
 # ---------------------------------------------------------------- G2 joint test
 
 def test_g2_joint_test_fails_above_and_passes_below_the_placebo_p95(monkeypatch):
-    rolls = {"metro_line": {"reference": 2016, "judged": [2012, 2013]},
-             "valley_line_se": {"reference": 2016, "judged": [2012]}}
-    placebo = pl.DataFrame([{"line": l, "group": g, "variant": v, "ring": r, "draw": d, "roll": t,
+    rolls = {"metro_line": {"reference": 2016, "g2_reference": 2016, "judged": [2012, 2013], "after_funding": []},
+             "valley_line_se": {"reference": 2016, "g2_reference": 2016, "judged": [2012], "after_funding": []}}
+    placebo = pl.DataFrame([{"line": l, "group": g, "variant": v, "ring": r, "draw": d, "roll": t, "reference": 2016,
                              "beta": (d - 50) / 1000}
                             for l in pp.LINES for g in gt.GROUPS for v in ("all", "no_flag")
                             for r in ("0-800", "0-400", "400-800") for d in range(100) for t in range(2012, 2016)])
@@ -278,10 +283,10 @@ def _g2_fixed_betas(monkeypatch, beta_for_roll):
 
 
 def test_g2_fails_a_line_with_a_judged_year_it_could_not_estimate(monkeypatch):
-    rolls = {"metro_line": {"reference": 2016, "judged": [2012, 2013]},
-             "valley_line_se": {"reference": 2016, "judged": [2012]}}
+    rolls = {"metro_line": {"reference": 2016, "g2_reference": 2016, "judged": [2012, 2013], "after_funding": []},
+             "valley_line_se": {"reference": 2016, "g2_reference": 2016, "judged": [2012], "after_funding": []}}
     placebo = pl.DataFrame([{"line": l, "group": g, "variant": v, "ring": "0-800", "draw": d, "roll": t,
-                             "beta": (d - 50) / 1000}
+                             "reference": 2016, "beta": (d - 50) / 1000}
                             for l in pp.LINES for g in gt.GROUPS for v in ("all", "no_flag")
                             for d in range(100) for t in range(2012, 2016)])
     _g2_fixed_betas(monkeypatch, lambda y: None if y == 2013 else 0.0)  # well inside the band
@@ -292,13 +297,101 @@ def test_g2_fails_a_line_with_a_judged_year_it_could_not_estimate(monkeypatch):
 
 
 def test_g2_fails_without_crashing_when_no_placebo_draw_has_a_beta(monkeypatch):
-    rolls = {l: {"reference": 2016, "judged": [2012]} for l in pp.LINES}
+    rolls = {l: {"reference": 2016, "g2_reference": 2016, "judged": [2012], "after_funding": []} for l in pp.LINES}
     placebo = pl.DataFrame([{"line": l, "group": g, "variant": v, "ring": "0-800", "draw": d, "roll": 2012,
-                             "beta": None} for l in pp.LINES for g in gt.GROUPS for v in ("all", "no_flag")
+                             "reference": 2016, "beta": None} for l in pp.LINES for g in gt.GROUPS for v in ("all", "no_flag")
                             for d in range(10)], schema_overrides={"beta": pl.Float64})
     _g2_fixed_betas(monkeypatch, lambda y: 0.0)
     out = gt.g2(None, placebo, rolls).filter(pl.col("ring") == "joint")
     assert out["pass"].to_list() == [False] * 8
+
+
+def _shifted(s, cond, shift_from, size):
+    """The sample with every ``cond`` account ``size`` higher in log value from roll ``shift_from`` on."""
+    return s.with_columns([pl.when(cond & (y >= shift_from)).then(pl.col(f"v{y}") + size)
+                           .otherwise(pl.col(f"v{y}")).alias(f"v{y}") for y in gt.ROLLS])
+
+
+def _flat(s):
+    return s.with_columns([pl.col("v2012").alias(f"v{y}") for y in gt.ROLLS])
+
+
+def test_a_funding_effect_shows_in_the_after_funding_rolls_and_not_in_the_judged_years(sample):
+    s, stations, rolls = sample
+    treated = pl.col("ring_valley_line_se").is_in(gt.TREATED)
+    s = _shifted(_flat(s), treated, 2015, 0.05)
+    placebo = gt.placebo_stats(s, gt.draw_stations(s, gt.station_kinds(s, stations, "valley_line_se"), 1500, 5, 1),
+                               "valley_line_se", rolls)
+    metro = placebo.with_columns(line=pl.lit("metro_line"))
+    out = gt.g2(s, pl.concat([placebo, metro]), rolls).filter(
+        (pl.col("line") == "valley_line_se") & (pl.col("ring") == "0-800"))
+    got = {(r["group"], r["variant"], r["roll"]): (r["beta"], r["judged"]) for r in out.iter_rows(named=True)}
+    assert len(got) == 4 * len(gt.GROUPS) * 2
+    for (_, _, roll), (beta, judged) in got.items():
+        assert beta == pytest.approx(0.05 if roll in (2015, 2016) else 0.0, abs=1e-9)
+        assert judged is (roll in (2012, 2013))
+
+
+def test_g2_reads_only_placebo_rows_on_its_own_reference(monkeypatch):
+    rolls = {l: {"reference": 2016, "g2_reference": 2014, "judged": [2012], "after_funding": []} for l in pp.LINES}
+    placebo = pl.DataFrame([{"line": l, "group": g, "variant": v, "ring": "0-800", "draw": d, "roll": 2012,
+                             "reference": ref, "beta": b}
+                            for l in pp.LINES for g in gt.GROUPS for v in ("all", "no_flag") for d in range(10)
+                            for ref, b in ((2014, 0.01), (2016, 0.9))])
+    _g2_fixed_betas(monkeypatch, lambda y: 0.02)
+    out = gt.g2(None, placebo, rolls).filter(pl.col("ring") == "joint")
+    assert out["pass"].to_list() == [False] * 8 and out["band_high"].to_list() == pytest.approx([0.01] * 8)
+
+
+# ---------------------------------------------------------------- G4 airport
+
+def test_g4_fails_on_an_airport_effect_that_only_shows_by_the_headline_rolls(sample):
+    s, stations, rolls = sample
+    draws = gt.draw_stations(s, gt.station_kinds(s, stations, "metro_line"), 1500.001, 20, 1)
+    near = (pl.col("d_airport") <= 1600).fill_null(False)
+    # The fixture's airport is beyond the Metro comparison zone's market area rows only if this is empty.
+    assert gt._estimable(s).filter(near).height > 0
+    for size, want in ((0.0, True), (0.2, False)):
+        t = _shifted(_flat(s), near, 2018, size)
+        out = gt.g4(t, gt.placebo_stats(t, draws, "metro_line", rolls), rolls)
+        early = out.filter(pl.col("window") == "2015-2016")
+        late = out.filter(pl.col("window") == "headline")
+        assert early.height == 2 * len(gt.GROUPS) * 2 and early["pass"].all()
+        assert late.height == len(gt.GROUPS) * 2 and late["pass"].to_list() == [want] * late.height
+        assert late["beta"].to_list() == pytest.approx([size] * late.height)
+        assert set(late["reference"]) == {2016}
+
+
+def test_g4_band_holds_no_airport_effect(sample):
+    s, _, rolls = sample
+    near = (pl.col("d_airport") <= 1600).fill_null(False)
+    # Every set has a station inside the airport zone, the worst case for the band.
+    at = s.filter(pl.col("d_airport") == 0).sort("id").select("x", "y").row(0)
+    draws = pl.DataFrame([{"draw": d, "x": x, "y": y} for d in range(3) for x, y in (at, (at[0] + 1200, at[1]))])
+    b = gt.placebo_stats(_shifted(_flat(s), near, 2015, 1.0), draws, "metro_line", rolls).filter(
+        pl.col("ring") == "0-1600")["beta"].drop_nulls()
+    assert b.len() > 0 and b.abs().max() < 1e-9
+
+
+def test_g4_leaves_out_airport_accounts_near_any_real_station(sample):
+    s, stations, rolls = sample
+    draws = gt.draw_stations(s, gt.station_kinds(s, stations, "metro_line"), 1500.001, 20, 1)
+    airport = (pl.col("d_airport") <= 1600).fill_null(False)
+    # Give half the airport side another line's station nearby, and move only that half.
+    other = airport & (pl.col("x") < s.filter(airport)["x"].median())
+    t = s.with_columns(d_real=pl.when(other).then(500.0).otherwise(pl.col("d_real")))
+    t = _shifted(_flat(t), other, 2017, 1.0)
+    out = gt.g4(t, gt.placebo_stats(t, draws, "metro_line", rolls), rolls)
+    assert out["beta"].null_count() == 0 and out["beta"].abs().max() < 1e-9
+
+
+def test_g4_pretend_ring_leaves_out_accounts_near_real_stations(sample):
+    s, stations, rolls = sample
+    draws = gt.draw_stations(s, gt.station_kinds(s, stations, "metro_line"), 1500.001, 20, 1)
+    # Accounts near a real station jump; a pretend 0-1,600 m ring that kept them would move.
+    t = _shifted(_flat(s), pl.col("d_real") <= 1600, 2015, 1.0)
+    b = gt.placebo_stats(t, draws, "metro_line", rolls).filter(pl.col("ring") == "0-1600")["beta"]
+    assert b.drop_nulls().len() > 0 and b.drop_nulls().abs().max() < 1e-9
 
 
 # ---------------------------------------------------------------- geometry and reconciliation
@@ -344,6 +437,7 @@ def _g3_city(spread):
     x = [2 - spread, 2 + spread, -2 - spread, -2 + spread]
     return pl.DataFrame({"status": ["sample"] * 4, "downtown": [False] * 4, "flagged": [False] * 4,
                          "group_fixed": ["res_house_like"] * 4, "neighbourhood_fixed": ["A", "A", "B", "B"],
+                         "x": [0.0] * 4, "y": [0.0] * 4,
                          **{f"ring_{l}": ["0-400"] * 4 for l in pp.LINES}, "v2012": [0.0] * 4, "v2013": x})
 
 
@@ -353,6 +447,38 @@ def test_g3_merges_rings_only_below_a_20_percent_within_share():
         out = gt.g3(_g3_city(spread), rolls).filter(pl.col("group") == "pooled")
         assert out["within_share"].to_list() == pytest.approx([share] * out.height)
         assert out["merge_rings"].to_list() == [merge] * out.height
+
+
+def test_g3_block_similarity_is_one_for_shared_block_moves_and_low_for_account_noise():
+    rng = random.Random(3)
+    rolls = {l: {"reference": 2013} for l in pp.LINES}
+    n, per = 200, 10  # 200 m blocks, accounts in each, all in one neighbourhood
+    move = [rng.gauss(0, 1) for _ in range(n)]
+    for shared, check in ((True, lambda v: v > 0.95), (False, lambda v: abs(v) < 0.1)):
+        s = pl.DataFrame({"status": "sample", "downtown": False, "flagged": False, "group_fixed": "res_house_like",
+                          "neighbourhood_fixed": "A", "x": 200.0 * b + 10 * k, "y": 10.0,
+                          **{f"ring_{l}": "0-400" for l in pp.LINES}, "v2012": 0.0,
+                          "v2013": move[b] if shared else rng.gauss(0, 1)} for b in range(n) for k in range(per))
+        out = gt.g3(s, rolls).filter(pl.col("group") == "res_house_like")
+        assert out.height and all(check(v) for v in out["block_similarity"])
+
+
+def _within(rows):
+    return pl.DataFrame(rows, schema=["neighbourhood_fixed", "px", "py", "x"], orient="row").with_columns(
+        group_fixed=pl.lit("res_condo_unit"), pair=pl.lit("2012-2013"))
+
+
+def test_block_similarity_never_passes_one_when_dense_blocks_move_most():
+    dense = [("A", 200.0 * b + k, 1.0, 1.0 if b else -1.0) for b in (0, 1) for k in range(100)]
+    lone = [("B", 200.0 * b, 1.0, 0.0) for b in range(5000)]
+    assert gt.block_similarity(_within(dense + lone)) == pytest.approx(1.0)
+
+
+def test_block_similarity_ignores_pairs_at_one_point():
+    # Two buildings in one block, moving opposite ways: units agree within a building, not across.
+    rows = [("A", 10.0 + 50 * b, 1.0, 1.0 if b else -1.0) for b in (0, 1) for _ in range(20)]
+    assert gt.block_similarity(_within(rows)) == pytest.approx(-1.0)
+    assert gt.block_similarity(_within(rows[:20])) is None  # one building: no pair at different points
 
 
 def test_g5_passes_at_15_percent_flagged_and_fails_above():

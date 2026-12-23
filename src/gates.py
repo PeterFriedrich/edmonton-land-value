@@ -39,8 +39,9 @@ TREATED = ("0-400", "400-800")
 
 # Timing comes from data/events.csv (spec §3); only the event ids are typed here.
 STUDY_EVENT = {"metro_line": "metro_open_restricted", "valley_line_se": "vlse_groundbreaking"}
-# G2 judges the before-years that precede this event's first roll. For Valley Line SE the
-# 2015 roll is after funding was complete (spec §3, decided 2026-11-16) and is only reported.
+# G2 is measured against the last roll before this event and judges the rolls before that one. For
+# Valley Line SE that is 2014: 2015 and 2016 are after funding was complete, so an effect of the
+# funding would sit in a 2016 reference and show up, reversed, in the judged years.
 G2_CUTOFF_EVENT = {"metro_line": "metro_open_restricted", "valley_line_se": "vlse_alberta_commitment"}
 AIRPORT_EVENT = "airport_closes"
 AIRPORT_ROLLS = 2  # G4 reads the first two rolls after the closure (spec §7)
@@ -56,6 +57,8 @@ G1_MAX = 0.03                  # log points; ±3 percentage points
 BAND = (0.025, 0.975)
 G2_QUANTILE = 0.95
 G3_MIN_SHARE = 0.20
+G3_BLOCK_M = 200
+G3_CLIP = (0.01, 0.99)
 G5_MAX_FLAGGED = 0.15
 PLACEBO_DRAWS = 1000
 PLACEBO_SEED = 20261208
@@ -63,6 +66,7 @@ PLACEBO_MIN_FROM_REAL_M = 1600
 PLACEBO_MIN_APART_M = 800
 MAX_TRIES = 10_000
 GRID_M = 250
+AIRPORT_SIDE = (pl.col("d_airport") <= pp.SPILLOVER_M).fill_null(False)
 
 
 class GateError(RuntimeError):
@@ -76,7 +80,7 @@ class MarketAreasMissing(GateError):
 # ---------------------------------------------------------------- timing
 
 def study_rolls(rows):
-    """Reference roll, judged before-years and reported after-funding years per line, and G4's rolls."""
+    """Per line: reference roll, G2's own reference, judged and after-funding years. And G4's rolls."""
     by_id = {r["event_id"]: ev.rolls(r)["first_affected_roll"] for r in rows}
     for e in {*STUDY_EVENT.values(), *G2_CUTOFF_EVENT.values(), AIRPORT_EVENT}:
         if by_id.get(e) is None:
@@ -85,9 +89,9 @@ def study_rolls(rows):
     for line, event_id in STUDY_EVENT.items():
         ref = by_id[event_id] - 1
         cutoff = by_id[G2_CUTOFF_EVENT[line]]
-        judged = [y for y in ROLLS if y < min(ref, cutoff)]
-        out[line] = {"reference": ref, "judged": judged,
-                     "after_funding": [y for y in ROLLS if cutoff <= y < ref]}
+        g2_ref = min(ref, cutoff - 1)
+        out[line] = {"reference": ref, "g2_reference": g2_ref, "judged": [y for y in ROLLS if y < g2_ref],
+                     "after_funding": [y for y in ROLLS if g2_ref < y <= ref]}
     first = by_id[AIRPORT_EVENT]
     out["airport"] = {"reference": first - 1, "rolls": list(range(first, first + AIRPORT_ROLLS))}
     return out
@@ -202,12 +206,11 @@ def load_sample(processed, raw, stations_path, market_areas=None):
     placed = placed.with_columns(
         d_tracks=distance_to_segments(placed, tracks, max(TRACKS_REPORTED_M + (TRACKS_M,))),
         d_real=pp._nearest(allpts, pl.col("x"), pl.col("y")),
-        d_metro_any=pp._nearest(event.filter(pl.col("line") == "metro_line"), pl.col("x"), pl.col("y")),
         d_airport=pl.when(inside(placed, airport_edges)).then(0.0)
         .otherwise(distance_to_segments(placed, airport_edges, pp.SPILLOVER_M)),
         *[pp.ring_expr(stations, line, x=pl.col("x"), y=pl.col("y"), nbhd=pl.col("neighbourhood_fixed"))
           .cast(pl.String) for line in pp.LINES])
-    s = s.join(placed.select("id", "d_tracks", "d_real", "d_metro_any", "d_airport",
+    s = s.join(placed.select("id", "d_tracks", "d_real", "d_airport",
                              *[f"ring_{l}" for l in pp.LINES]), on="id", how="left")
     house = pl.col("group_fixed") == "res_house_like"
     s = s.with_columns(beside_tracks=(house & (pl.col("d_tracks") <= TRACKS_M)).fill_null(False),
@@ -311,22 +314,42 @@ def station_kinds(s, stations, line):
     return pl.DataFrame(rows)
 
 
-def draw_stations(s, kinds, n_draws, seed):
-    """``n_draws`` sets of pretend stations, one per real core station, of its kind (§3.4)."""
+def line_span(stations, line):
+    """Largest distance in metres between two core stations of ``line``."""
+    pts = stations[0].filter((pl.col("line") == line) & ~pl.col("downtown_edge")).select("x", "y").rows()
+    return max(((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5 for a in pts for b in pts)
+
+
+def draw_stations(s, kinds, span, n_draws, seed):
+    """``n_draws`` sets of pretend stations, one per real core station, of its kind (§3.4).
+
+    A set is no wider than ``span``, the real line's: stations scattered over the city would average
+    out local shocks that a real line's neighbouring stations share, and the band would be too narrow.
+    """
     # Market-area accounts only: a pretend ring is estimated against its own market area.
     pool = _with_ma(_estimable(s)).filter(pl.col("d_real") > PLACEBO_MIN_FROM_REAL_M).sort("id")
-    pools = {k: pool.filter(pl.col("mature") == k).select("x", "y").rows() for k in (True, False)}
+    pools = {k: pool.filter(pl.col("mature") == k).select("x", "y") for k in (True, False)}
     need = kinds["mature"].to_list()
     for k in set(need):
-        if not pools[k]:
+        if not pools[k].height:
             raise GateError(f"no placebo pool for mature={k}")
     rng = random.Random(seed)
     rows = []
     for draw in range(n_draws):
         for tries in range(1, MAX_TRIES + 1):
-            pts = [rng.choice(pools[k]) for k in need]
-            if all(((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5 >= PLACEBO_MIN_APART_M
-                   for i, a in enumerate(pts) for b in pts[i + 1:]):
+            pts = [None] * len(need)
+            # Random order, so no one station's kind always anchors the set.
+            for i in rng.sample(range(len(need)), len(need)):
+                near = pools[need[i]]
+                placed = [p for p in pts if p]
+                if placed:
+                    ds = [pp.dist_m(pl.col("x"), pl.col("y"), pl.lit(a), pl.lit(b)) for a, b in placed]
+                    near = near.filter(pl.all_horizontal(
+                        [(d >= PLACEBO_MIN_APART_M) & (d <= span) for d in ds]))
+                if not near.height:
+                    break
+                pts[i] = near.row(rng.randrange(near.height))
+            if all(pts):
                 break
         else:
             raise GateError(f"draw {draw}: no valid set of pretend stations in {MAX_TRIES} tries")
@@ -335,11 +358,16 @@ def draw_stations(s, kinds, n_draws, seed):
     return pl.DataFrame(rows)
 
 
+def g2_years(r):
+    """The rolls G2 reports: judged and after funding, each against ``g2_reference``."""
+    return r["judged"] + r["after_funding"]
+
+
 def placebo_stats(s, draws, line, rolls, groups=GROUPS, variants=("all", "no_flag")):
     """β per draw, group, variant, ring and roll around pretend stations (§3.4)."""
-    ref = rolls[line]["reference"]
+    ref, g2_ref = rolls[line]["reference"], rolls[line]["g2_reference"]
     years = [y for y in ROLLS if y != ref]
-    before = [y for y in ROLLS if y < ref]
+    before = g2_years(rolls[line])
     base = _with_ma(_estimable(s))
     out = []
     for draw, st in draws.group_by("draw", maintain_order=True):
@@ -351,13 +379,20 @@ def placebo_stats(s, draws, line, rolls, groups=GROUPS, variants=("all", "no_fla
                 gs = dd.filter((pl.col("group_fixed") == g) & ((v == "all") | ~pl.col("flagged")))
                 comp = gs.filter((pl.col("dp") > pp.SPILLOVER_M) & (pl.col("d_real") > PLACEBO_MIN_FROM_REAL_M))
                 specs = [("0-800", pl.col("dp") <= pp.RING_OUTER_M, years, ref),
-                         ("0-400", pl.col("dp") <= pp.RING_INNER_M, before, ref),
-                         ("400-800", pl.col("dp").is_between(pp.RING_INNER_M, pp.RING_OUTER_M, "right"), before, ref)]
+                         ("0-400", pl.col("dp") <= pp.RING_INNER_M, before, g2_ref),
+                         ("400-800", pl.col("dp").is_between(pp.RING_INNER_M, pp.RING_OUTER_M, "right"), before,
+                          g2_ref)]
+                if g2_ref != ref:
+                    specs.append(("0-800", pl.col("dp") <= pp.RING_OUTER_M, before, g2_ref))
                 if line == "metro_line":
-                    specs.append(("0-1600", pl.col("dp") <= pp.SPILLOVER_M, rolls["airport"]["rolls"],
-                                  rolls["airport"]["reference"]))
+                    # G4's band must hold neither an LRT effect nor the airport effect it is there to detect.
+                    wide = ((pl.col("dp") <= pp.SPILLOVER_M) & (pl.col("d_real") > PLACEBO_MIN_FROM_REAL_M)
+                            & ~AIRPORT_SIDE)
+                    specs += [("0-1600", wide, rolls["airport"]["rolls"], rolls["airport"]["reference"]),
+                              ("0-1600", wide, list(HEADLINE_ROLLS), ref)]
                 for ring_name, cond, ys, r in specs:
-                    b = betas(gs.filter(cond), comp, ys, r, MA_CELLS)
+                    b = betas(gs.filter(cond), comp.filter(~AIRPORT_SIDE) if ring_name == "0-1600" else comp,
+                              ys, r, MA_CELLS)
                     out.append(b.with_columns(draw=pl.lit(draw[0]), group=pl.lit(g), variant=pl.lit(v),
                                               ring=pl.lit(ring_name)))
     return pl.concat(out).with_columns(line=pl.lit(line)).select(
@@ -372,11 +407,16 @@ def _real(s, line, g, v):
     return gs, gs.filter(pl.col(f"ring_{line}") == "comparison")
 
 
-def g1(placebo):
-    """Placebo band of the headline (mean β of HEADLINE_ROLLS) on the 0-800 m ring (§4)."""
-    h = (placebo.filter((pl.col("ring") == "0-800") & pl.col("roll").is_in(HEADLINE_ROLLS))
+def _headline(placebo, ring):
+    """Per draw: mean β of HEADLINE_ROLLS on ``ring``; a draw missing either roll is left out."""
+    h = (placebo.filter((pl.col("ring") == ring) & pl.col("roll").is_in(HEADLINE_ROLLS))
          .group_by("line", "group", "variant", "draw").agg(pl.col("beta").mean(), n=pl.col("beta").count()))
-    h = h.filter(pl.col("n") == len(HEADLINE_ROLLS))
+    return h.filter(pl.col("n") == len(HEADLINE_ROLLS))
+
+
+def g1(placebo):
+    """Placebo band of the headline on the 0-800 m ring (§4)."""
+    h = _headline(placebo, "0-800")
     rows = []
     for (line, g, v), t in h.sort("draw").group_by("line", "group", "variant", maintain_order=True):
         lo, hi = (t["beta"].quantile(q, "linear") for q in BAND)
@@ -391,12 +431,12 @@ def g2(s, placebo, rolls):
     """One joint test per line and group: max |β| over judged before-years against placebo p95 (§4)."""
     rows = []
     for line in pp.LINES:
-        ref, judged = rolls[line]["reference"], rolls[line]["judged"]
-        before = [y for y in ROLLS if y < ref]
+        ref, judged, before = rolls[line]["g2_reference"], rolls[line]["judged"], g2_years(rolls[line])
         for g in GROUPS:
             for v in ("all", "no_flag"):
                 gs, comp = _real(s, line, g, v)
-                p = placebo.filter((pl.col("line") == line) & (pl.col("group") == g) & (pl.col("variant") == v))
+                p = placebo.filter((pl.col("line") == line) & (pl.col("group") == g) & (pl.col("variant") == v)
+                                   & (pl.col("reference") == ref))
                 for ring_name, rings in (("0-800", TREATED), ("0-400", ("0-400",)), ("400-800", ("400-800",))):
                     real = betas(gs.filter(pl.col(f"ring_{line}").is_in(rings)), comp, before, ref, MA_CELLS)
                     pr = p.filter(pl.col("ring") == ring_name)
@@ -423,15 +463,38 @@ def g2(s, placebo, rolls):
                                                              nulls_last=True)
 
 
+def block_similarity(within):
+    """How alike (−1 to 1) two accounts at different points in one G3_BLOCK_M block are, in how far each
+    one's log change ``x`` is from its neighbourhood × group × pair mean. ``x`` is clipped at G3_CLIP.
+
+    Σ r_i r_j over those pairs ÷ Σ (r_i² + r_j²) / 2 over the same pairs. Units at one point are not
+    paired: a condo building's units are reassessed together, which says nothing about location.
+    """
+    cell = ["neighbourhood_fixed", "group_fixed", "pair"]
+    lo, hi = (within["x"].quantile(q, "linear") for q in G3_CLIP)
+    t = within.with_columns(c=pl.col("x").clip(lo, hi), bx=pl.col("px") // G3_BLOCK_M, by=pl.col("py") // G3_BLOCK_M)
+    t = t.with_columns(r=pl.col("c") - pl.col("c").mean().over(cell)).sort(*cell, "bx", "by", "px", "py", "r")
+    p = (t.group_by(*cell, "bx", "by", "px", "py", maintain_order=True)
+         .agg(n=pl.len().cast(pl.Float64), sm=pl.col("r").sum(), sq=(pl.col("r") ** 2).sum()))
+    b = (p.group_by(*cell, "bx", "by", maintain_order=True)
+         .agg(cross=pl.col("sm").sum() ** 2 - (pl.col("sm") ** 2).sum(),
+              own=(pl.col("sq") * (pl.col("n").sum() - pl.col("n"))).sum()))
+    return b["cross"].sum() / b["own"].sum() if b["own"].sum() > 0 else None
+
+
 def g3(s, rolls):
-    """Share of before-year log-change variance within neighbourhood × group × pair cells (§4)."""
+    """Share of before-year log-change variance within neighbourhood × group × pair cells (§4).
+
+    ``block_similarity`` is reported beside it: a high share with a low similarity is account-level
+    movement, not location, and is no support for a distance gradient.
+    """
     rows = []
     for line in pp.LINES:
         ref = rolls[line]["reference"]
         pairs = [(a, a + 1) for a in ROLLS if a + 1 <= ref]
         keep = pl.col(f"ring_{line}").is_in(pp.STUDY_RINGS)
         base = _estimable(s).filter(keep)
-        long = pl.concat([base.select("group_fixed", "neighbourhood_fixed", "flagged",
+        long = pl.concat([base.select("group_fixed", "neighbourhood_fixed", "flagged", px="x", py="y",
                                       x=pl.col(f"v{b}") - pl.col(f"v{a}"), pair=pl.lit(f"{a}-{b}"))
                           for a, b in pairs]).drop_nulls("x")
         for v in ("all", "no_flag"):
@@ -444,28 +507,39 @@ def g3(s, rolls):
                 share = ss_w / ss_t if ss_t else None
                 rows.append({"line": line, "group": g, "variant": v, "changes": t.height,
                              "cells": t.select("neighbourhood_fixed", "group_fixed", "pair").n_unique(),
-                             "within_share": share,
+                             "within_share": share, "block_similarity": block_similarity(within),
                              "merge_rings": share is not None and share < G3_MIN_SHARE})
     return pl.DataFrame(rows)
 
 
 def g4(s, placebo, rolls):
-    """Airport accounts against the Metro Line comparison group at the closure's rolls (§4)."""
-    a = rolls["airport"]
+    """Airport accounts against the Metro Line comparison group (§4), over two windows: the closure's
+    first rolls, and the headline rolls, which carry an effect the first rolls can barely show."""
+    a, ref = rolls["airport"], rolls["metro_line"]["reference"]
+    placebo = placebo.filter((pl.col("line") == "metro_line") & (pl.col("ring") == "0-1600"))
+    head = _headline(placebo, "0-1600")
     rows = []
     for g in GROUPS:
         for v in ("all", "no_flag"):
             gs, comp = _real(s, "metro_line", g, v)
-            near = ((pl.col("d_airport") <= pp.SPILLOVER_M) & (pl.col("d_metro_any") > pp.SPILLOVER_M)).fill_null(False)
-            b = betas(gs.filter(near), comp.filter(~near), a["rolls"], a["reference"], MA_CELLS)
-            p = placebo.filter((pl.col("line") == "metro_line") & (pl.col("group") == g)
-                               & (pl.col("variant") == v) & (pl.col("ring") == "0-1600"))
-            for row in b.iter_rows(named=True):
-                py = p.filter(pl.col("roll") == row["roll"])["beta"]
-                lo, hi = py.quantile(BAND[0], "linear"), py.quantile(BAND[1], "linear")
-                rows.append({"group": g, "variant": v, **row, "band_low": lo, "band_high": hi,
-                             "pass": row["beta"] is not None and lo is not None and lo <= row["beta"] <= hi})
-    return pl.DataFrame(rows)
+            # Away from every line's stations, not only the Metro Line's: another line is not the airport.
+            near = AIRPORT_SIDE & (pl.col("d_real") > PLACEBO_MIN_FROM_REAL_M)
+            mine = (pl.col("group") == g) & (pl.col("variant") == v)
+
+            def row(window, b, band):
+                lo, hi = (band.quantile(q, "linear") for q in BAND)
+                rows.append({"group": g, "variant": v, "window": window, **b, "band_low": lo, "band_high": hi,
+                             "pass": b["beta"] is not None and lo is not None and lo <= b["beta"] <= hi})
+
+            p = placebo.filter(mine & (pl.col("reference") == a["reference"]))
+            for b in betas(gs.filter(near), comp.filter(~AIRPORT_SIDE), a["rolls"], a["reference"], MA_CELLS).iter_rows(named=True):
+                row(f"{a['rolls'][0]}-{a['rolls'][-1]}", b, p.filter(pl.col("roll") == b["roll"])["beta"])
+            h = betas(gs.filter(near), comp.filter(~AIRPORT_SIDE), list(HEADLINE_ROLLS), ref, MA_CELLS)
+            whole = h["beta"].null_count() == 0
+            row("headline", {"roll": None, "reference": ref, "beta": h["beta"].mean() if whole else None,
+                             **{c: h[c].min() for c in ("n_ring", "n_unmatched", "n_comparison")}},
+                head.filter(mine)["beta"])
+    return pl.DataFrame(rows, infer_schema_length=None)
 
 
 def g5(s):
@@ -518,8 +592,9 @@ def run(processed=DEFAULT_PROCESSED, raw=DEFAULT_RAW, stations_path=pp.DEFAULT_S
         placebo, kinds, all_draws = [], [], []
         for i, line in enumerate(pp.LINES):
             k = station_kinds(s, stations, line)
-            d = draw_stations(s, k, draws, seed + i)
-            kinds.append(k.with_columns(line=pl.lit(line)))
+            span = line_span(stations, line)
+            d = draw_stations(s, k, span, draws, seed + i)
+            kinds.append(k.with_columns(line=pl.lit(line), span_m=pl.lit(span)))
             all_draws.append(d.with_columns(line=pl.lit(line)))
             placebo.append(placebo_stats(s, d, line, rolls))
         placebo = pl.concat(placebo)
