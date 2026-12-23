@@ -16,9 +16,12 @@ top-down, fundamental decisions first.
 
 | Date | Target / scope | Instrument | Output | Verdict (one line) | Outstanding |
 |------|----------------|------------|--------|--------------------|-------------|
+| 2026-12-23 | Event-study design and gates: `docs/SPEC_event_study.md`, `docs/SPEC_gates.md`, `src/gates.py` | `project-audit` skill, decision audit; blinded | `docs/FINDINGS_event_study_gates.md` | G4 and Valley Line SE's G2 UNSOUND as specified; placebo band and G3 CONDITIONAL; code does what the spec says | T-20, T-21, T-22 before T-17; F5 with T-7 |
 
 ## Queued — briefed, not yet run
 
 ## Never audited (candidates, roughly ranked)
 
-- <the data join / the denominator / the published headline number …>
+- The linker's output (`src/build_panel.py`, `docs/SPEC_panel_linker.md`): every estimate rests on it.
+- `data/events.csv` dates against their sources.
+- The weights and comparison groups on real market areas, once T-1 exists.
