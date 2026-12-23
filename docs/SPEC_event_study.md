@@ -97,7 +97,7 @@ Distance is straight-line from the account point to the nearest station on the l
 | 0–400 m | Treated, inner |
 | 400–800 m | Treated, outer |
 | 800–1,600 m | Not in the comparison group. Estimated as its own "spillover" ring, because Qiu & Tong report effects beyond the treated zone. |
-| Comparison | Residential accounts of the same group, 1.6–5 km from the line's stations, and more than 1.6 km from any LRT station that was open or under construction during 2012–2023. Not downtown. **In the same assessment market area and submarket as the treated accounts they are compared with** (§3A), so both sides are valued by the same model with the same time adjustment. |
+| Comparison | Residential accounts of the same group, 1.6–5 km from the line's stations, and more than 1.6 km from any LRT station that was open or under construction during 2012–2023. Not downtown. **In the same assessment market area and submarket as the treated accounts they are compared with** (§3A), so both sides are valued by the same model with the same time adjustment. **Metro Line only: within 1,600 m of the former airport** (2026-12-23), so both sides share the closure. |
 
 The other stations are every `fhxi-cnhe` station plus Valley Line West (construction from 2021) and Capital Line South Phase 1 (early works from 2022), hand-kept in `data/stations.csv` (T-16, `data/DATA.md` §LRT).
 

@@ -60,4 +60,9 @@
 - **Done:** code, specs, `docs/DECISIONS.md` rows, T-20 and T-22 closed. Every new guard was broken on purpose or seen red on the old code.
 - **`/code-review medium`: 4 findings, all fixed with tests.** G4's band could hold the airport effect; G4 could read another line's effect; block similarity could pass 1; it paired units in one building (this also corrected F4 in the findings doc).
 - **PR:** see `gh pr list`; it changes synced specs, so after the merge press Sync for `docs/SPEC_gates.md`, `docs/SPEC_event_study.md` and `docs/SPEC_events_table.md`. It waits for the owner.
-- **Open question for the owner (rest of T-21):** which homes the Metro Line is compared with: airport-side only (recommended), all, or none from the airport side. Settle it before G1, G2 or G4 run.
+- PR #43 merged as `9131cfc`.
+- **T-21 decided (2026-12-23): airport-side accounts only.** Built on `feat/metro-airport-side-comparison`: `ring_metro_line` gains `not_airport_side`, G2 and G3 leave those out, and G4 compares against them. New assumption A-7: treated houses sit a median 675 m from the airport, comparison houses 1,080 m.
+- **Next, replacing §4 items 2 and 3:** T-1 (market areas), then T-17. The owner still rules on T-18 items 3 to 9.
+- **`/code-review medium` on it: 4 findings.** Fixed: Metro placebo draws now mirror the airport side (`move_zone`) and hold no airport-side accounts; `thin_cells` reports weak comparisons. The other is the G4 question in T-23. The fix itself was not reviewed again.
+- **T-23 waits for the owner:** what a G4 failure means, and whether to drop the Metro condo estimate.
+- In 100 trial draws (counts only), a pretend Metro set had a median 1,929 house-like comparison accounts against the real 6,555 before the market-area rule, so the band errs wide. A full run of 1,000 Metro draws takes about 4 minutes.
