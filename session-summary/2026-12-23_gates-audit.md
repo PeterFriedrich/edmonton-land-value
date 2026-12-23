@@ -57,5 +57,7 @@
   - `draw_stations`: every pair in a set is at least 800 m apart and no farther apart than the real line's span.
   - `g3` adds `block_similarity` (200 m blocks). The 20% rule is unchanged.
 - **Guards were written first in `tests/test_gates.py`:** 7 red on the old code.
-- **Then owed:** break each new guard; amend `docs/SPEC_gates.md`, `docs/SPEC_event_study.md` §3, §6, §7 and `docs/SPEC_events_table.md` §7.A; new `docs/DECISIONS.md` rows with the old ones marked amended; close T-20 and T-22; `/code-review medium`; PR (synced files change, so it opens with the Sync line).
+- **Done:** code, specs, `docs/DECISIONS.md` rows, T-20 and T-22 closed. Every new guard was broken on purpose or seen red on the old code.
+- **`/code-review medium`: 4 findings, all fixed with tests.** G4's band could hold the airport effect; G4 could read another line's effect; block similarity could pass 1; it paired units in one building (this also corrected F4 in the findings doc).
+- **PR:** see `gh pr list`; it changes synced specs, so after the merge press Sync for `docs/SPEC_gates.md`, `docs/SPEC_event_study.md` and `docs/SPEC_events_table.md`. It waits for the owner.
 - **Open question for the owner (rest of T-21):** which homes the Metro Line is compared with: airport-side only (recommended), all, or none from the airport side. Settle it before G1, G2 or G4 run.

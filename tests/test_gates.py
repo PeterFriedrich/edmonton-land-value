@@ -353,14 +353,36 @@ def test_g4_fails_on_an_airport_effect_that_only_shows_by_the_headline_rolls(sam
     assert gt._estimable(s).filter(near).height > 0
     for size, want in ((0.0, True), (0.2, False)):
         t = _shifted(_flat(s), near, 2018, size)
-        # A pretend ring may hold airport accounts, so the bands come from the unshifted city.
-        out = gt.g4(t, gt.placebo_stats(_flat(s), draws, "metro_line", rolls), rolls)
+        out = gt.g4(t, gt.placebo_stats(t, draws, "metro_line", rolls), rolls)
         early = out.filter(pl.col("window") == "2015-2016")
         late = out.filter(pl.col("window") == "headline")
         assert early.height == 2 * len(gt.GROUPS) * 2 and early["pass"].all()
         assert late.height == len(gt.GROUPS) * 2 and late["pass"].to_list() == [want] * late.height
         assert late["beta"].to_list() == pytest.approx([size] * late.height)
         assert set(late["reference"]) == {2016}
+
+
+def test_g4_band_holds_no_airport_effect(sample):
+    s, _, rolls = sample
+    near = (pl.col("d_airport") <= 1600).fill_null(False)
+    # Every set has a station inside the airport zone, the worst case for the band.
+    at = s.filter(pl.col("d_airport") == 0).sort("id").select("x", "y").row(0)
+    draws = pl.DataFrame([{"draw": d, "x": x, "y": y} for d in range(3) for x, y in (at, (at[0] + 1200, at[1]))])
+    b = gt.placebo_stats(_shifted(_flat(s), near, 2015, 1.0), draws, "metro_line", rolls).filter(
+        pl.col("ring") == "0-1600")["beta"].drop_nulls()
+    assert b.len() > 0 and b.abs().max() < 1e-9
+
+
+def test_g4_leaves_out_airport_accounts_near_any_real_station(sample):
+    s, stations, rolls = sample
+    draws = gt.draw_stations(s, gt.station_kinds(s, stations, "metro_line"), 1500.001, 20, 1)
+    airport = (pl.col("d_airport") <= 1600).fill_null(False)
+    # Give half the airport side another line's station nearby, and move only that half.
+    other = airport & (pl.col("x") < s.filter(airport)["x"].median())
+    t = s.with_columns(d_real=pl.when(other).then(500.0).otherwise(pl.col("d_real")))
+    t = _shifted(_flat(t), other, 2017, 1.0)
+    out = gt.g4(t, gt.placebo_stats(t, draws, "metro_line", rolls), rolls)
+    assert out["beta"].null_count() == 0 and out["beta"].abs().max() < 1e-9
 
 
 def test_g4_pretend_ring_leaves_out_accounts_near_real_stations(sample):
@@ -439,6 +461,24 @@ def test_g3_block_similarity_is_one_for_shared_block_moves_and_low_for_account_n
                           "v2013": move[b] if shared else rng.gauss(0, 1)} for b in range(n) for k in range(per))
         out = gt.g3(s, rolls).filter(pl.col("group") == "res_house_like")
         assert out.height and all(check(v) for v in out["block_similarity"])
+
+
+def _within(rows):
+    return pl.DataFrame(rows, schema=["neighbourhood_fixed", "px", "py", "x"], orient="row").with_columns(
+        group_fixed=pl.lit("res_condo_unit"), pair=pl.lit("2012-2013"))
+
+
+def test_block_similarity_never_passes_one_when_dense_blocks_move_most():
+    dense = [("A", 200.0 * b + k, 1.0, 1.0 if b else -1.0) for b in (0, 1) for k in range(100)]
+    lone = [("B", 200.0 * b, 1.0, 0.0) for b in range(5000)]
+    assert gt.block_similarity(_within(dense + lone)) == pytest.approx(1.0)
+
+
+def test_block_similarity_ignores_pairs_at_one_point():
+    # Two buildings in one block, moving opposite ways: units agree within a building, not across.
+    rows = [("A", 10.0 + 50 * b, 1.0, 1.0 if b else -1.0) for b in (0, 1) for _ in range(20)]
+    assert gt.block_similarity(_within(rows)) == pytest.approx(-1.0)
+    assert gt.block_similarity(_within(rows[:20])) is None  # one building: no pair at different points
 
 
 def test_g5_passes_at_15_percent_flagged_and_fails_above():

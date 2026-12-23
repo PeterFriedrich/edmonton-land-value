@@ -66,6 +66,7 @@ PLACEBO_MIN_FROM_REAL_M = 1600
 PLACEBO_MIN_APART_M = 800
 MAX_TRIES = 10_000
 GRID_M = 250
+AIRPORT_SIDE = (pl.col("d_airport") <= pp.SPILLOVER_M).fill_null(False)
 
 
 class GateError(RuntimeError):
@@ -205,12 +206,11 @@ def load_sample(processed, raw, stations_path, market_areas=None):
     placed = placed.with_columns(
         d_tracks=distance_to_segments(placed, tracks, max(TRACKS_REPORTED_M + (TRACKS_M,))),
         d_real=pp._nearest(allpts, pl.col("x"), pl.col("y")),
-        d_metro_any=pp._nearest(event.filter(pl.col("line") == "metro_line"), pl.col("x"), pl.col("y")),
         d_airport=pl.when(inside(placed, airport_edges)).then(0.0)
         .otherwise(distance_to_segments(placed, airport_edges, pp.SPILLOVER_M)),
         *[pp.ring_expr(stations, line, x=pl.col("x"), y=pl.col("y"), nbhd=pl.col("neighbourhood_fixed"))
           .cast(pl.String) for line in pp.LINES])
-    s = s.join(placed.select("id", "d_tracks", "d_real", "d_metro_any", "d_airport",
+    s = s.join(placed.select("id", "d_tracks", "d_real", "d_airport",
                              *[f"ring_{l}" for l in pp.LINES]), on="id", how="left")
     house = pl.col("group_fixed") == "res_house_like"
     s = s.with_columns(beside_tracks=(house & (pl.col("d_tracks") <= TRACKS_M)).fill_null(False),
@@ -385,12 +385,14 @@ def placebo_stats(s, draws, line, rolls, groups=GROUPS, variants=("all", "no_fla
                 if g2_ref != ref:
                     specs.append(("0-800", pl.col("dp") <= pp.RING_OUTER_M, before, g2_ref))
                 if line == "metro_line":
-                    # This ring can reach a real station's; those accounts carry LRT effects, not noise.
-                    wide = (pl.col("dp") <= pp.SPILLOVER_M) & (pl.col("d_real") > PLACEBO_MIN_FROM_REAL_M)
+                    # G4's band must hold neither an LRT effect nor the airport effect it is there to detect.
+                    wide = ((pl.col("dp") <= pp.SPILLOVER_M) & (pl.col("d_real") > PLACEBO_MIN_FROM_REAL_M)
+                            & ~AIRPORT_SIDE)
                     specs += [("0-1600", wide, rolls["airport"]["rolls"], rolls["airport"]["reference"]),
                               ("0-1600", wide, list(HEADLINE_ROLLS), ref)]
                 for ring_name, cond, ys, r in specs:
-                    b = betas(gs.filter(cond), comp, ys, r, MA_CELLS)
+                    b = betas(gs.filter(cond), comp.filter(~AIRPORT_SIDE) if ring_name == "0-1600" else comp,
+                              ys, r, MA_CELLS)
                     out.append(b.with_columns(draw=pl.lit(draw[0]), group=pl.lit(g), variant=pl.lit(v),
                                               ring=pl.lit(ring_name)))
     return pl.concat(out).with_columns(line=pl.lit(line)).select(
@@ -462,16 +464,22 @@ def g2(s, placebo, rolls):
 
 
 def block_similarity(within):
-    """Correlation (0 none, 1 full) between accounts in one G3_BLOCK_M block of how far each one's log
-    change ``x`` is from its neighbourhood × group × pair mean, with ``x`` clipped at G3_CLIP."""
+    """How alike (−1 to 1) two accounts at different points in one G3_BLOCK_M block are, in how far each
+    one's log change ``x`` is from its neighbourhood × group × pair mean. ``x`` is clipped at G3_CLIP.
+
+    Σ r_i r_j over those pairs ÷ Σ (r_i² + r_j²) / 2 over the same pairs. Units at one point are not
+    paired: a condo building's units are reassessed together, which says nothing about location.
+    """
     cell = ["neighbourhood_fixed", "group_fixed", "pair"]
     lo, hi = (within["x"].quantile(q, "linear") for q in G3_CLIP)
     t = within.with_columns(c=pl.col("x").clip(lo, hi), bx=pl.col("px") // G3_BLOCK_M, by=pl.col("py") // G3_BLOCK_M)
-    t = t.with_columns(r=pl.col("c") - pl.col("c").mean().over(cell)).sort(*cell, "bx", "by", "r")
-    b = (t.group_by(*cell, "bx", "by", maintain_order=True)
+    t = t.with_columns(r=pl.col("c") - pl.col("c").mean().over(cell)).sort(*cell, "bx", "by", "px", "py", "r")
+    p = (t.group_by(*cell, "bx", "by", "px", "py", maintain_order=True)
          .agg(n=pl.len().cast(pl.Float64), sm=pl.col("r").sum(), sq=(pl.col("r") ** 2).sum()))
-    pairs, var = (b["n"] * (b["n"] - 1)).sum(), (t["r"] ** 2).mean()
-    return (b["sm"] ** 2 - b["sq"]).sum() / pairs / var if pairs and var else None
+    b = (p.group_by(*cell, "bx", "by", maintain_order=True)
+         .agg(cross=pl.col("sm").sum() ** 2 - (pl.col("sm") ** 2).sum(),
+              own=(pl.col("sq") * (pl.col("n").sum() - pl.col("n"))).sum()))
+    return b["cross"].sum() / b["own"].sum() if b["own"].sum() > 0 else None
 
 
 def g3(s, rolls):
@@ -514,7 +522,8 @@ def g4(s, placebo, rolls):
     for g in GROUPS:
         for v in ("all", "no_flag"):
             gs, comp = _real(s, "metro_line", g, v)
-            near = ((pl.col("d_airport") <= pp.SPILLOVER_M) & (pl.col("d_metro_any") > pp.SPILLOVER_M)).fill_null(False)
+            # Away from every line's stations, not only the Metro Line's: another line is not the airport.
+            near = AIRPORT_SIDE & (pl.col("d_real") > PLACEBO_MIN_FROM_REAL_M)
             mine = (pl.col("group") == g) & (pl.col("variant") == v)
 
             def row(window, b, band):
@@ -523,9 +532,9 @@ def g4(s, placebo, rolls):
                              "pass": b["beta"] is not None and lo is not None and lo <= b["beta"] <= hi})
 
             p = placebo.filter(mine & (pl.col("reference") == a["reference"]))
-            for b in betas(gs.filter(near), comp.filter(~near), a["rolls"], a["reference"], MA_CELLS).iter_rows(named=True):
+            for b in betas(gs.filter(near), comp.filter(~AIRPORT_SIDE), a["rolls"], a["reference"], MA_CELLS).iter_rows(named=True):
                 row(f"{a['rolls'][0]}-{a['rolls'][-1]}", b, p.filter(pl.col("roll") == b["roll"])["beta"])
-            h = betas(gs.filter(near), comp.filter(~near), list(HEADLINE_ROLLS), ref, MA_CELLS)
+            h = betas(gs.filter(near), comp.filter(~AIRPORT_SIDE), list(HEADLINE_ROLLS), ref, MA_CELLS)
             whole = h["beta"].null_count() == 0
             row("headline", {"roll": None, "reference": ref, "beta": h["beta"].mean() if whole else None,
                              **{c: h[c].min() for c in ("n_ring", "n_unmatched", "n_comparison")}},

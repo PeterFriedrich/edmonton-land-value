@@ -81,7 +81,9 @@ G3 found 50–79% of the variation within neighbourhoods, against the 20% rule a
 | Valley Line SE, house-like | 0.52 | 0.37 | 57% | 0.08 |
 | Valley Line SE, condo | 0.79 | 0.72 | 44% | 0.38 |
 
-For houses, near neighbours share very little of the within-neighbourhood movement, so most of it is not about location. The gate still passes after clipping.
+**Corrected 2026-12-23:** the last column paired condo units in the same building. Measured on yearly changes and only between different points, no-flag similarity is 0.09 and −0.06 for the Metro Line (house-like, condo) and 0.12 and 0.07 for Valley Line SE.
+
+Near neighbours share very little of the within-neighbourhood movement, for houses and condos alike, so most of it is not about location. The gate still passes after clipping.
 
 - **Proposed fix:** keep the 20% rule but do not read it as support for a gradient. Report the block similarity beside it, and let the ring placebo bands decide whether the two rings differ.
 
@@ -103,6 +105,7 @@ The linker's output, the events table's dates against their sources, the weights
 
 ## What this run got wrong
 
+- **F4's condo similarity (0.30 and 0.38) was wrong as evidence of location.** It mostly measured units in one building being reassessed together. The code review of the fix found it; the corrected figures are in F4.
 - **F3's first version was not like for like.** Valley Line SE's scattered sets followed neighbourhood kind and the grouped sets did not. It gave a width ratio of 1.23; the repeat, with both kind-free, gave 2.22. A figure that moves that much with the setup should be read for direction only.
 - **Two suspicions were wrong.** I expected 2012 builds to jump in 2013–2016 as partly built houses, and the downtown-edge rule to gut the comparison group. Neither held.
 - **F4 mixes periods.** The share uses yearly changes; the block similarity uses the 2012–2016 change, clipped. Do not multiply them.
