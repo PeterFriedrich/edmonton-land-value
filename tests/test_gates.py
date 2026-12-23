@@ -31,7 +31,7 @@ def geo_square(x0, y0, x1, y1):
 STATIONS = [("metro_line", "ME", -7500, 7500, "yes"), ("metro_line", "M1", -3000, 3000, "no"),
             ("metro_line", "M2", -3000, 1500, "no"), ("valley_line_se", "VE", 7500, 7500, "yes"),
             ("valley_line_se", "V1", 3000, -3000, "no"), ("valley_line_se", "V2", 4500, -3000, "no")]
-AIRPORT = (-7000, -7000, -6000, -6000)
+AIRPORT = (-4500, -2500, -3500, -1500)  # its 1,600 m zone overlaps the Metro Line's comparison zone
 
 
 def nbhd(x, y):
@@ -341,6 +341,22 @@ def test_g2_reads_only_placebo_rows_on_its_own_reference(monkeypatch):
     _g2_fixed_betas(monkeypatch, lambda y: 0.02)
     out = gt.g2(None, placebo, rolls).filter(pl.col("ring") == "joint")
     assert out["pass"].to_list() == [False] * 8 and out["band_high"].to_list() == pytest.approx([0.01] * 8)
+
+
+def test_the_metro_line_is_compared_only_with_airport_side_accounts(sample):
+    s, _, rolls = sample
+    near = pl.col("d_airport") <= 1600
+    metro = s.filter(pl.col("ring_metro_line") == "comparison")
+    out = s.filter(pl.col("ring_metro_line") == "not_airport_side")
+    assert metro.height > 0 and metro.select(near.fill_null(False).all()).item()
+    assert out.height > 0 and not out.select(near.fill_null(False).any()).item()
+    assert "not_airport_side" not in s["ring_valley_line_se"]
+    # Accounts away from the airport move; no Metro Line estimate may follow them.
+    t = _shifted(_flat(s), pl.col("ring_metro_line") == "not_airport_side", 2014, 1.0)
+    for g in gt.GROUPS:
+        gs, comp = gt._real(t, "metro_line", g, "all")
+        b = gt.betas(gs.filter(pl.col("ring_metro_line").is_in(gt.TREATED)), comp, [2012, 2013], 2016, gt.MA_CELLS)
+        assert b["beta"].to_list() == pytest.approx([0.0, 0.0])
 
 
 # ---------------------------------------------------------------- G4 airport

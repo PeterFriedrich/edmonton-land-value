@@ -66,6 +66,7 @@ PLACEBO_MIN_FROM_REAL_M = 1600
 PLACEBO_MIN_APART_M = 800
 MAX_TRIES = 10_000
 GRID_M = 250
+NOT_AIRPORT_SIDE = "not_airport_side"  # ring_metro_line: would be comparison, but away from the airport
 AIRPORT_SIDE = (pl.col("d_airport") <= pp.SPILLOVER_M).fill_null(False)
 
 
@@ -210,6 +211,10 @@ def load_sample(processed, raw, stations_path, market_areas=None):
         .otherwise(distance_to_segments(placed, airport_edges, pp.SPILLOVER_M)),
         *[pp.ring_expr(stations, line, x=pl.col("x"), y=pl.col("y"), nbhd=pl.col("neighbourhood_fixed"))
           .cast(pl.String) for line in pp.LINES])
+    # Nearly every treated Metro account is beside the former airport, so its comparison accounts are too:
+    # both sides then share the closure (docs/DECISIONS.md 2026-12-23).
+    placed = placed.with_columns(ring_metro_line=pl.when((pl.col("ring_metro_line") == "comparison") & ~AIRPORT_SIDE)
+                                 .then(pl.lit(NOT_AIRPORT_SIDE)).otherwise(pl.col("ring_metro_line")))
     s = s.join(placed.select("id", "d_tracks", "d_real", "d_airport",
                              *[f"ring_{l}" for l in pp.LINES]), on="id", how="left")
     house = pl.col("group_fixed") == "res_house_like"
@@ -513,15 +518,17 @@ def g3(s, rolls):
 
 
 def g4(s, placebo, rolls):
-    """Airport accounts against the Metro Line comparison group (§4), over two windows: the closure's
-    first rolls, and the headline rolls, which carry an effect the first rolls can barely show."""
+    """Airport-side accounts against the Metro Line's accounts away from the airport (§4), which its own
+    comparison group leaves out. Two windows: the closure's first rolls, and the headline rolls, which
+    carry an effect the first rolls can barely show."""
     a, ref = rolls["airport"], rolls["metro_line"]["reference"]
     placebo = placebo.filter((pl.col("line") == "metro_line") & (pl.col("ring") == "0-1600"))
     head = _headline(placebo, "0-1600")
     rows = []
     for g in GROUPS:
         for v in ("all", "no_flag"):
-            gs, comp = _real(s, "metro_line", g, v)
+            gs, _ = _real(s, "metro_line", g, v)
+            away = gs.filter(pl.col("ring_metro_line") == NOT_AIRPORT_SIDE)
             # Away from every line's stations, not only the Metro Line's: another line is not the airport.
             near = AIRPORT_SIDE & (pl.col("d_real") > PLACEBO_MIN_FROM_REAL_M)
             mine = (pl.col("group") == g) & (pl.col("variant") == v)
@@ -532,9 +539,9 @@ def g4(s, placebo, rolls):
                              "pass": b["beta"] is not None and lo is not None and lo <= b["beta"] <= hi})
 
             p = placebo.filter(mine & (pl.col("reference") == a["reference"]))
-            for b in betas(gs.filter(near), comp.filter(~AIRPORT_SIDE), a["rolls"], a["reference"], MA_CELLS).iter_rows(named=True):
+            for b in betas(gs.filter(near), away, a["rolls"], a["reference"], MA_CELLS).iter_rows(named=True):
                 row(f"{a['rolls'][0]}-{a['rolls'][-1]}", b, p.filter(pl.col("roll") == b["roll"])["beta"])
-            h = betas(gs.filter(near), comp.filter(~AIRPORT_SIDE), list(HEADLINE_ROLLS), ref, MA_CELLS)
+            h = betas(gs.filter(near), away, list(HEADLINE_ROLLS), ref, MA_CELLS)
             whole = h["beta"].null_count() == 0
             row("headline", {"roll": None, "reference": ref, "beta": h["beta"].mean() if whole else None,
                              **{c: h[c].min() for c in ("n_ring", "n_unmatched", "n_comparison")}},

@@ -8,6 +8,8 @@ Items are verbatim as they were closed, newest-moved first in the order they app
 
 ---
 
+- [x] **T-21. Airport-side homes in the Metro Line's comparison group.** Approved and built 2026-12-23: airport-side accounts only, and G4 tests the headline (`docs/DECISIONS.md`).
+
 - [x] **T-20. Valley Line SE's G2 reference roll.** Approved and built 2026-12-23: reference 2014, judge 2012–2013, report 2015–2016 (`docs/DECISIONS.md`).
 
 - [x] **T-22. Placebo spacing and G3's reading.** Approved and built 2026-12-23 (`docs/DECISIONS.md`).
