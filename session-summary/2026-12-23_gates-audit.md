@@ -67,4 +67,5 @@
 - In 100 trial draws (counts only), a pretend Metro set had a median 1,929 house-like comparison accounts against the real 6,555 before the market-area rule, so the band errs wide. A full run of 1,000 Metro draws takes about 4 minutes.
 - PR #44 merged as `4cf79cb`.
 - **T-23 decided (2026-12-23), built on `feat/metro-houses-only`:** a G4 failure alone means publish with an airport warning; the Metro Line is houses only (`LINE_GROUPS` in `src/gates.py`).
+- **`/code-review medium` on it: 2 findings, both fixed with tests.** Metro pretend stations are drawn from houses only; `g4` has an `estimable` column, and a G4 that cannot be measured returns to the owner.
 - **Next:** T-1 (market areas), then T-17. Only T-18 items 3 to 9 still wait for the owner.

@@ -584,8 +584,10 @@ def g4(s, placebo, rolls):
 
             def row(window, b, band):
                 lo, hi = (band.quantile(q, "linear") for q in BAND)
+                # Not estimable is no evidence of an airport effect, so it is told apart from a failure.
+                known = b["beta"] is not None and lo is not None
                 rows.append({"group": g, "variant": v, "window": window, **b, "band_low": lo, "band_high": hi,
-                             "pass": b["beta"] is not None and lo is not None and lo <= b["beta"] <= hi})
+                             "estimable": known, "pass": known and lo <= b["beta"] <= hi})
 
             p = placebo.filter(mine & (pl.col("reference") == a["reference"]))
             for b in betas(gs.filter(near), away, a["rolls"], a["reference"], MA_CELLS).iter_rows(named=True):
@@ -665,10 +667,11 @@ def run(processed=DEFAULT_PROCESSED, raw=DEFAULT_RAW, stations_path=pp.DEFAULT_S
                                     .sort("group_fixed", "neighbourhood_fixed"))
         placebo, kinds, all_draws = [], [], []
         for i, line in enumerate(pp.LINES):
-            k = station_kinds(s, stations, line)
+            own = s.filter(pl.col("group_fixed").is_in(LINE_GROUPS[line]))
+            k = station_kinds(own, stations, line)
             span = line_span(stations, line)
             zone = (core_points(stations, line), load_airport_edges(raw).rows()) if line == "metro_line" else None
-            d = draw_stations(s.filter(~AIRPORT_SIDE) if zone else s, k, span, draws, seed + i)
+            d = draw_stations(own.filter(~AIRPORT_SIDE) if zone else own, k, span, draws, seed + i)
             kinds.append(k.with_columns(line=pl.lit(line), span_m=pl.lit(span)))
             all_draws.append(d.with_columns(line=pl.lit(line)))
             placebo.append(placebo_stats(s, d, line, rolls, zone))

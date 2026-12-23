@@ -129,6 +129,7 @@ Each gate is computed from the linked panel **before the after-year estimates fo
 
 - Metro Line passes G1 and G2: it is the first case, as decided.
 - **Metro Line fails G4 only: it is still published, with an airport warning beside the figure** (amended 2026-12-23). Treated and comparison accounts are both beside the former airport, so they share the closure. The warning says the closure moved values there, and that treated houses are closer to the airport, so part of its effect may remain (`docs/ASSUMPTIONS.md` A-7).
+- **G4 could not be measured** (no estimate or no band in any window): that is not evidence of an airport effect. Stop and return to the owner.
 - Metro Line fails G1 or G2: **Valley Line SE construction becomes the first result.** The Metro Line is published as "not estimable from assessments", with the gate results as the explanation. That is a finding, not a gap.
 - Valley Line SE fails G1 or G2 as well: stop and return to the owner. No estimate is published.
 

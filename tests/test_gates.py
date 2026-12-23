@@ -416,6 +416,10 @@ def test_no_metro_gate_or_placebo_draw_uses_condos_and_valley_line_se_keeps_them
     assert set(tables["g4_airport"]["group"]) == {"res_house_like"}
     draws = pl.read_parquet(tmp_path / "placebo_draws.parquet").filter(pl.col("line") == "metro_line")
     assert set(draws["group"]) == {"res_house_like"}
+    at = pl.read_parquet(tmp_path / "placebo_stations.parquet").filter(pl.col("line") == "metro_line")
+    s, _, _ = gt.load_sample(city / "processed", city / "raw", city / "stations.csv")
+    on = at.join(s.select("x", "y", "group_fixed"), on=["x", "y"], how="left")
+    assert on.height == at.height and set(on["group_fixed"]) == {"res_house_like"}
     # Metro's pooled G3 row is its houses alone; the dropped condos stay counted.
     g3 = tables["g3_granularity"].filter((pl.col("line") == "metro_line") & (pl.col("variant") == "all"))
     assert g3["changes"].n_unique() == 1
@@ -440,6 +444,21 @@ def test_g4_fails_on_an_airport_effect_that_only_shows_by_the_headline_rolls(sam
         assert late.height == 2 and late["pass"].to_list() == [want] * late.height
         assert late["beta"].to_list() == pytest.approx([size] * late.height)
         assert set(late["reference"]) == {2016}
+
+
+def test_g4_says_when_it_could_not_measure_rather_than_that_it_found_an_effect(sample):
+    s, stations, rolls = sample
+    draws = gt.draw_stations(s, gt.station_kinds(s, stations, "metro_line"), 1500.001, 20, 1)
+    s = _flat(s)
+    placebo = gt.placebo_stats(s, draws, "metro_line", rolls, ZONE)
+    assert gt.g4(s, placebo, rolls)["estimable"].all()
+    # The airport side in a market area of its own: no cell matches, so there is no estimate.
+    apart = s.with_columns(market_area=pl.when(gt.AIRPORT_SIDE).then(pl.lit("Z")).otherwise(pl.col("market_area")))
+    out = gt.g4(apart, placebo, rolls)
+    assert out["beta"].null_count() == out.height
+    assert not out["estimable"].any() and not out["pass"].any()
+    none = placebo.with_columns(beta=pl.lit(None, dtype=pl.Float64))
+    assert not gt.g4(s, none, rolls)["estimable"].any()
 
 
 def test_g4_band_holds_no_airport_effect(sample):
