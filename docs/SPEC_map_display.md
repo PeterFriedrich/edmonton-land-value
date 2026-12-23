@@ -28,7 +28,7 @@ A study produces few numbers: for each line and property group, one path of year
 |---|---|---|---|
 | **Effect outside the placebo band** | The headline estimate is beyond the middle 95% of placebo estimates. | Solid outline, coloured by sign, with the figure as a label. | "+2.1% in assessed value (placebo range −1.8% to +1.9%)". The example numbers are invented. |
 | **Inside the placebo band** | The estimate is within the band. | Solid neutral outline, no colour. | "No effect distinguishable from chance: +0.6% (placebo range −1.8% to +1.9%)". |
-| **Not estimable** | The line failed a gate (`docs/SPEC_event_study.md` §7). | Dashed outline with a hatch pattern. | "Not estimable from assessments", then the failed gate in one sentence. |
+| **Not estimable** | The line failed a gate that drops it (`docs/SPEC_event_study.md` §7). A G4 failure alone does not: the Metro Line keeps its state and its panel text carries the airport warning. | Dashed outline with a hatch pattern. | "Not estimable from assessments", then the failed gate in one sentence. |
 | **Not studied** | Downtown and the downtown-edge stations. | No ring. A marker on the station. | "Downtown: observed values only", with a link to the reason. |
 
 - The three drawn states differ by line style and pattern as well as colour, so they survive greyscale and colour-blind viewing.

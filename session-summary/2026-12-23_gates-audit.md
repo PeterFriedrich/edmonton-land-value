@@ -64,5 +64,7 @@
 - **T-21 decided (2026-12-23): airport-side accounts only.** Built on `feat/metro-airport-side-comparison`: `ring_metro_line` gains `not_airport_side`, G2 and G3 leave those out, and G4 compares against them. New assumption A-7: treated houses sit a median 675 m from the airport, comparison houses 1,080 m.
 - **Next, replacing §4 items 2 and 3:** T-1 (market areas), then T-17. The owner still rules on T-18 items 3 to 9.
 - **`/code-review medium` on it: 4 findings.** Fixed: Metro placebo draws now mirror the airport side (`move_zone`) and hold no airport-side accounts; `thin_cells` reports weak comparisons. The other is the G4 question in T-23. The fix itself was not reviewed again.
-- **T-23 waits for the owner:** what a G4 failure means, and whether to drop the Metro condo estimate.
 - In 100 trial draws (counts only), a pretend Metro set had a median 1,929 house-like comparison accounts against the real 6,555 before the market-area rule, so the band errs wide. A full run of 1,000 Metro draws takes about 4 minutes.
+- PR #44 merged as `4cf79cb`.
+- **T-23 decided (2026-12-23), built on `feat/metro-houses-only`:** a G4 failure alone means publish with an airport warning; the Metro Line is houses only (`LINE_GROUPS` in `src/gates.py`).
+- **Next:** T-1 (market areas), then T-17. Only T-18 items 3 to 9 still wait for the owner.

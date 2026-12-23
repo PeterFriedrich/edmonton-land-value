@@ -277,8 +277,8 @@ def test_g2_joint_test_fails_above_and_passes_below_the_placebo_p95(monkeypatch)
             {"roll": years, "reference": [ref] * len(years), "beta": [real] * len(years),
              "n_ring": [1] * len(years), "n_unmatched": [0] * len(years), "n_comparison": [1] * len(years)}))
         out = gt.g2(None, placebo, rolls).filter(pl.col("ring") == "joint")
-        assert out.height == 8 and out["pass"].to_list() == [want] * 8
-        assert out["band_high"].to_list() == pytest.approx([0.04705] * 8)
+        assert out.height == 6 and out["pass"].to_list() == [want] * 6
+        assert out["band_high"].to_list() == pytest.approx([0.04705] * 6)
 
 
 def _g2_fixed_betas(monkeypatch, beta_for_roll):
@@ -300,7 +300,7 @@ def test_g2_fails_a_line_with_a_judged_year_it_could_not_estimate(monkeypatch):
     _g2_fixed_betas(monkeypatch, lambda y: None if y == 2013 else 0.0)  # well inside the band
     out = gt.g2(None, placebo, rolls).filter(pl.col("ring") == "joint")
     metro = out.filter(pl.col("line") == "metro_line")
-    assert metro["pass"].to_list() == [False] * 4 and metro["judged_estimable"].to_list() == [1] * 4
+    assert metro["pass"].to_list() == [False] * 2 and metro["judged_estimable"].to_list() == [1] * 2
     assert out.filter(pl.col("line") == "valley_line_se")["pass"].to_list() == [True] * 4
 
 
@@ -311,7 +311,7 @@ def test_g2_fails_without_crashing_when_no_placebo_draw_has_a_beta(monkeypatch):
                             for d in range(10)], schema_overrides={"beta": pl.Float64})
     _g2_fixed_betas(monkeypatch, lambda y: 0.0)
     out = gt.g2(None, placebo, rolls).filter(pl.col("ring") == "joint")
-    assert out["pass"].to_list() == [False] * 8
+    assert out["pass"].to_list() == [False] * 6
 
 
 def _shifted(s, cond, shift_from, size):
@@ -348,7 +348,7 @@ def test_g2_reads_only_placebo_rows_on_its_own_reference(monkeypatch):
                             for ref, b in ((2014, 0.01), (2016, 0.9))])
     _g2_fixed_betas(monkeypatch, lambda y: 0.02)
     out = gt.g2(None, placebo, rolls).filter(pl.col("ring") == "joint")
-    assert out["pass"].to_list() == [False] * 8 and out["band_high"].to_list() == pytest.approx([0.01] * 8)
+    assert out["pass"].to_list() == [False] * 6 and out["band_high"].to_list() == pytest.approx([0.01] * 6)
 
 
 def test_the_metro_line_is_compared_only_with_airport_side_accounts(sample):
@@ -407,6 +407,22 @@ def test_thin_cells_counts_ring_accounts_compared_with_few_points():
     assert out["thin"].to_list() == [3, 3] and out["unmatched"].to_list() == [2, 2]
 
 
+def test_no_metro_gate_or_placebo_draw_uses_condos_and_valley_line_se_keeps_them(city, tmp_path):
+    tables = _run(city, tmp_path, draws=5)
+    for name in ("g1_precision", "g2_before_years", "g3_granularity", "g5_composition"):
+        got = tables[name].group_by("line").agg(pl.col("group").unique())
+        groups = {r["line"]: set(r["group"]) - {"pooled"} for r in got.iter_rows(named=True)}
+        assert groups == {"metro_line": {"res_house_like"}, "valley_line_se": set(gt.GROUPS)}, name
+    assert set(tables["g4_airport"]["group"]) == {"res_house_like"}
+    draws = pl.read_parquet(tmp_path / "placebo_draws.parquet").filter(pl.col("line") == "metro_line")
+    assert set(draws["group"]) == {"res_house_like"}
+    # Metro's pooled G3 row is its houses alone; the dropped condos stay counted.
+    g3 = tables["g3_granularity"].filter((pl.col("line") == "metro_line") & (pl.col("variant") == "all"))
+    assert g3["changes"].n_unique() == 1
+    acc = tables["accounting"].filter(pl.col("line") == "metro_line")
+    assert acc.filter(pl.col("group_fixed") == "res_condo_unit")["accounts"].sum() > 0
+
+
 # ---------------------------------------------------------------- G4 airport
 
 def test_g4_fails_on_an_airport_effect_that_only_shows_by_the_headline_rolls(sample):
@@ -420,8 +436,8 @@ def test_g4_fails_on_an_airport_effect_that_only_shows_by_the_headline_rolls(sam
         out = gt.g4(t, gt.placebo_stats(t, draws, "metro_line", rolls, ZONE), rolls)
         early = out.filter(pl.col("window") == "2015-2016")
         late = out.filter(pl.col("window") == "headline")
-        assert early.height == 2 * len(gt.GROUPS) * 2 and early["pass"].all()
-        assert late.height == len(gt.GROUPS) * 2 and late["pass"].to_list() == [want] * late.height
+        assert early.height == 2 * 2 and early["pass"].all()
+        assert late.height == 2 and late["pass"].to_list() == [want] * late.height
         assert late["beta"].to_list() == pytest.approx([size] * late.height)
         assert set(late["reference"]) == {2016}
 
@@ -547,10 +563,10 @@ def test_block_similarity_ignores_pairs_at_one_point():
 
 def test_g5_passes_at_15_percent_flagged_and_fails_above():
     for n, flagged, want in ((20, 3, True), (25, 4, False)):
-        s = pl.DataFrame({"status": ["sample"] * n, "downtown": [False] * n, "group_fixed": ["res_condo_unit"] * n,
+        s = pl.DataFrame({"status": ["sample"] * n, "downtown": [False] * n, "group_fixed": ["res_house_like"] * n,
                           "neighbourhood_fixed": ["A"] * n, "flagged": [i < flagged for i in range(n)],
                           **{f"ring_{l}": ["0-400"] * n for l in pp.LINES}})
-        out = gt.g5(s).filter((pl.col("group") == "res_condo_unit") & (pl.col("ring") == "0-800"))
+        out = gt.g5(s).filter((pl.col("group") == "res_house_like") & (pl.col("ring") == "0-800"))
         assert out["pass"].to_list() == [want] * len(pp.LINES)
 
 

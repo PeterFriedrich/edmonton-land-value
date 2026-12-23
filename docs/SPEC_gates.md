@@ -27,6 +27,7 @@ The before-years and reference roll are not typed. They are read from `data/even
 ### 3.1 Sample
 
 - Accounts with `group_fixed` in `res_house_like` or `res_condo_unit`, present in the 2012 roll, and placed (`unplaced` false). An account that first appears after 2012 has no 2012 value to weight on (§3.3), so it is left out and counted.
+- **The Metro Line is judged on `res_house_like` only** (2026-12-23, `LINE_GROUPS`): 364 of its 659 treated condos would be compared with fewer than 10 distinct points. Its condos stay in the accounting and in `thin_cells`.
 - Rings are `ring_expr` on the fixed position and `neighbourhood_fixed`, so downtown and the downtown-edge rule apply exactly as in the profile.
 - **Beside the tracks:** accounts whose fixed position is within the §10.7 distance of the track geometry (`8r95-rjy4`) are left out of every gate estimate and counted, as they will be left out of the headline (spec §5, houses only; the condo guides have no LRT term, so condos are not flagged).
 - **Flagged accounts** (spec §4): not present in every roll 2012–2023, a `gap`, `linked_by_legal`, or `year_built_changed`. They stay in. Each gate estimate is also computed without them and reported beside it (§10.3).
@@ -81,7 +82,7 @@ Spec §6: pretend stations, the same model, and the middle 95% of the estimates 
 | **G4 Airport** | Accounts 0–1,600 m from the former airport boundary (§10.8) and more than 1,600 m from every real station of any line (2026-12-23; before, Metro Line stations only), against the accounts that meet the Metro Line's comparison rule but lie outside the airport zone (`not_airport_side`), over two windows (2026-12-23): β for 2015 and 2016 against 2014, the last roll before `airport_closes`; and the **headline** (mean of 2022 and 2023) against 2016. By the ramp, the first window can show only about 12% and 32% of a closure effect, and the headline carries all of it. Band: the Metro placebo draws' 0–1,600 m ring on the same rolls and reference, with neither the ring nor its comparison group holding accounts within 1,600 m of a real station or of the airport: the band must not contain the effect it tests for. | None of the three lies outside its band, per group. |
 | **G5 Composition** | The share of flagged accounts (§3.1) in the 0–800 m ring, per line and group. | At most 15%; above that, every published estimate carries the flag. |
 
-What follows from the results is spec §7's table, unchanged.
+What follows from the results is spec §7's list. **A G4 failure alone no longer drops the Metro Line: it adds an airport warning** (2026-12-23).
 
 **Preview of G5** *[measured; stations of PR #32, accounts present in 2012, no market-area rule, no beside-the-tracks exclusion]*:
 
