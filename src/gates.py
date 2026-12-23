@@ -33,6 +33,9 @@ DEFAULT_MARKET_AREAS = ROOT / "data" / "market_areas.csv"
 MARKET_AREA_COLUMNS = ["neighbourhood", "market_area", "submarket"]
 
 GROUPS = ("res_house_like", "res_condo_unit")
+# The Metro Line is judged and estimated on houses only: over half its treated condos would be compared
+# with fewer than THIN_POINTS points (docs/DECISIONS.md 2026-12-23). They stay in the accounting.
+LINE_GROUPS = {"metro_line": ("res_house_like",), "valley_line_se": GROUPS}
 ROLLS = list(range(2012, pp.LAST_SOUND_YEAR + 1))
 ALL_GATES = ("G1", "G2", "G3", "G4", "G5")
 NEEDS_MARKET_AREAS = ("G1", "G2", "G4")
@@ -403,7 +406,7 @@ def near_edges(edges, max_m):
     return pl.min_horizontal(ds) <= max_m
 
 
-def placebo_stats(s, draws, line, rolls, zone=None, groups=GROUPS, variants=("all", "no_flag")):
+def placebo_stats(s, draws, line, rolls, zone=None, variants=("all", "no_flag")):
     """β per draw, group, variant, ring and roll around pretend stations (§3.4).
 
     The Metro Line needs ``zone`` (real station points, airport edges): its real comparison group is one
@@ -426,7 +429,7 @@ def placebo_stats(s, draws, line, rolls, zone=None, groups=GROUPS, variants=("al
         dd = base.with_columns(dp=dmin).filter(pl.col("dp") <= pp.COMPARISON_MAX_M)
         dd = dd.with_columns(in_zone=near_edges(move_zone(zone, st.select("x", "y").rows()), pp.SPILLOVER_M)
                              if zone else pl.lit(True))
-        for g in groups:
+        for g in LINE_GROUPS[line]:
             for v in variants:
                 gs = dd.filter((pl.col("group_fixed") == g) & ((v == "all") | ~pl.col("flagged")))
                 comp = gs.filter((pl.col("dp") > pp.SPILLOVER_M) & (pl.col("d_real") > PLACEBO_MIN_FROM_REAL_M))
@@ -483,7 +486,7 @@ def g2(s, placebo, rolls):
     rows = []
     for line in pp.LINES:
         ref, judged, before = rolls[line]["g2_reference"], rolls[line]["judged"], g2_years(rolls[line])
-        for g in GROUPS:
+        for g in LINE_GROUPS[line]:
             for v in ("all", "no_flag"):
                 gs, comp = _real(s, line, g, v)
                 p = placebo.filter((pl.col("line") == line) & (pl.col("group") == g) & (pl.col("variant") == v)
@@ -543,14 +546,14 @@ def g3(s, rolls):
     for line in pp.LINES:
         ref = rolls[line]["reference"]
         pairs = [(a, a + 1) for a in ROLLS if a + 1 <= ref]
-        keep = pl.col(f"ring_{line}").is_in(pp.STUDY_RINGS)
+        keep = pl.col(f"ring_{line}").is_in(pp.STUDY_RINGS) & pl.col("group_fixed").is_in(LINE_GROUPS[line])
         base = _estimable(s).filter(keep)
         long = pl.concat([base.select("group_fixed", "neighbourhood_fixed", "flagged", px="x", py="y",
                                       x=pl.col(f"v{b}") - pl.col(f"v{a}"), pair=pl.lit(f"{a}-{b}"))
                           for a, b in pairs]).drop_nulls("x")
         for v in ("all", "no_flag"):
             lv = long if v == "all" else long.filter(~pl.col("flagged"))
-            for g in ("pooled", *GROUPS):
+            for g in ("pooled", *LINE_GROUPS[line]):
                 t = lv if g == "pooled" else lv.filter(pl.col("group_fixed") == g)
                 within = t.with_columns(m=pl.col("x").mean().over("neighbourhood_fixed", "group_fixed", "pair"))
                 ss_w = ((within["x"] - within["m"]) ** 2).sum()
@@ -571,7 +574,7 @@ def g4(s, placebo, rolls):
     placebo = placebo.filter((pl.col("line") == "metro_line") & (pl.col("ring") == "0-1600"))
     head = _headline(placebo, "0-1600")
     rows = []
-    for g in GROUPS:
+    for g in LINE_GROUPS["metro_line"]:
         for v in ("all", "no_flag"):
             gs, _ = _real(s, "metro_line", g, v)
             away = gs.filter(pl.col("ring_metro_line") == NOT_AIRPORT_SIDE)
@@ -581,8 +584,10 @@ def g4(s, placebo, rolls):
 
             def row(window, b, band):
                 lo, hi = (band.quantile(q, "linear") for q in BAND)
+                # Not estimable is no evidence of an airport effect, so it is told apart from a failure.
+                known = b["beta"] is not None and lo is not None
                 rows.append({"group": g, "variant": v, "window": window, **b, "band_low": lo, "band_high": hi,
-                             "pass": b["beta"] is not None and lo is not None and lo <= b["beta"] <= hi})
+                             "estimable": known, "pass": known and lo <= b["beta"] <= hi})
 
             p = placebo.filter(mine & (pl.col("reference") == a["reference"]))
             for b in betas(gs.filter(near), away, a["rolls"], a["reference"], MA_CELLS).iter_rows(named=True):
@@ -599,7 +604,7 @@ def g5(s):
     """Share of flagged accounts in the treated rings (§4)."""
     rows = []
     for line in pp.LINES:
-        for g in GROUPS:
+        for g in LINE_GROUPS[line]:
             base = _estimable(s).filter(pl.col("group_fixed") == g)
             for ring_name, rings in (("0-800", TREATED), ("0-400", ("0-400",)), ("400-800", ("400-800",))):
                 t = base.filter(pl.col(f"ring_{line}").is_in(rings))
@@ -662,10 +667,11 @@ def run(processed=DEFAULT_PROCESSED, raw=DEFAULT_RAW, stations_path=pp.DEFAULT_S
                                     .sort("group_fixed", "neighbourhood_fixed"))
         placebo, kinds, all_draws = [], [], []
         for i, line in enumerate(pp.LINES):
-            k = station_kinds(s, stations, line)
+            own = s.filter(pl.col("group_fixed").is_in(LINE_GROUPS[line]))
+            k = station_kinds(own, stations, line)
             span = line_span(stations, line)
             zone = (core_points(stations, line), load_airport_edges(raw).rows()) if line == "metro_line" else None
-            d = draw_stations(s.filter(~AIRPORT_SIDE) if zone else s, k, span, draws, seed + i)
+            d = draw_stations(own.filter(~AIRPORT_SIDE) if zone else own, k, span, draws, seed + i)
             kinds.append(k.with_columns(line=pl.lit(line), span_m=pl.lit(span)))
             all_draws.append(d.with_columns(line=pl.lit(line)))
             placebo.append(placebo_stats(s, d, line, rolls, zone))

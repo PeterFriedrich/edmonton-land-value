@@ -8,6 +8,8 @@ Items are verbatim as they were closed, newest-moved first in the order they app
 
 ---
 
+- [x] **T-23. Two Metro Line outcomes before T-17.** Decided 2026-12-23: a G4 failure alone means publish with an airport warning; the Metro Line is houses only (`docs/DECISIONS.md`).
+
 - [x] **T-21. Airport-side homes in the Metro Line's comparison group.** Approved and built 2026-12-23: airport-side accounts only, and G4 tests the headline (`docs/DECISIONS.md`).
 
 - [x] **T-20. Valley Line SE's G2 reference roll.** Approved and built 2026-12-23: reference 2014, judge 2012–2013, report 2015–2016 (`docs/DECISIONS.md`).

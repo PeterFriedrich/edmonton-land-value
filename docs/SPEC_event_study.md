@@ -72,7 +72,7 @@ What follows:
 
 ## 4. Sample
 
-- **Accounts:** `mill_class_1 = RESIDENTIAL`, two groups estimated separately (`docs/DECISIONS.md`, unit row): detached-like and condo. The dataset has no property-type field. The classification rule (suite, zoning, lot size) is set in the linker plan from the profiled data, not here. The counts below use "no suite" and "suite" as a stand-in.
+- **Accounts:** `mill_class_1 = RESIDENTIAL`, two groups estimated separately (`docs/DECISIONS.md`, unit row): detached-like and condo. **The Metro Line is estimated on detached-like accounts only** (2026-12-23): too few comparison buildings for its condos. The dataset has no property-type field. The classification rule (suite, zoning, lot size) is set in the linker plan from the profiled data, not here. The counts below use "no suite" and "suite" as a stand-in.
 - **Panel:** accounts linked across all of 2012–2023 by the linker. Accounts that are missing in some year, linked by position instead of account number, or show a change of `year_built` are **kept and flagged**, and each estimate is reported with and without them. Nothing is dropped silently; the count excluded from each estimate is part of the output.
 - **Downtown:** accounts in the DOWNTOWN neighbourhood are in neither the treated nor the comparison group (`docs/DECISIONS.md`, downtown row).
 - **Downtown-edge stations:** an account whose nearest station on the line is a downtown-edge station is in neither group. For the Metro Line that station is MacEwan: 2,612 of the 3,588 residential accounts within 800 m of it were in DOWNTOWN in the 2015 roll *[measured]*. For Valley Line SE the stations are Quarters, Churchill and 102 Street.
@@ -127,8 +127,10 @@ Each gate is computed from the linked panel **before the after-year estimates fo
 
 **What follows from the gates:**
 
-- Metro Line passes G1, G2 and G4: it is the first case, as decided.
-- Metro Line fails any of G1, G2, G4: **Valley Line SE construction becomes the first result.** The Metro Line is published as "not estimable from assessments", with the gate results as the explanation. That is a finding, not a gap.
+- Metro Line passes G1 and G2: it is the first case, as decided.
+- **Metro Line fails G4 only: it is still published, with an airport warning beside the figure** (amended 2026-12-23). Treated and comparison accounts are both beside the former airport, so they share the closure. The warning says the closure moved values there, and that treated houses are closer to the airport, so part of its effect may remain (`docs/ASSUMPTIONS.md` A-7).
+- **G4 could not be measured** (no estimate or no band in any window): that is not evidence of an airport effect. Stop and return to the owner.
+- Metro Line fails G1 or G2: **Valley Line SE construction becomes the first result.** The Metro Line is published as "not estimable from assessments", with the gate results as the explanation. That is a finding, not a gap.
 - Valley Line SE fails G1 or G2 as well: stop and return to the owner. No estimate is published.
 
 **Honest expectation:** on the first counts the Metro Line is likely to fail G1 or G4. Four treated neighbourhoods give a wide placebo band, and the airport closed beside both stations two rolls before the first after-year. The ±3 point threshold was chosen from the published effect range (about −2% to +7%), not from these counts, but the owner should set it knowing which way it is likely to cut.
