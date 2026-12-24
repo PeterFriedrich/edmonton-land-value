@@ -50,3 +50,10 @@
 - `cd ~/edmonton-land-value`; `git fetch`; `git switch data/market-areas`.
 - Tests: `.venv/bin/python -m pytest tests -q`. Push and `gh` only as bare calls.
 - No background processes running.
+
+## 6. Counts behind the two owner decisions (no estimates; `gates._estimable` accounts, 0–800 m treated, 1.6–5 km comparison)
+- **Metro Line houses:** all 700 treated are in Central. The rule leaves 4,274 of 6,555 comparison houses (2,281 are Northwest). No submarket list touches this line.
+- **Submarket, 2021–2023 lists:** no treated or comparison account on either line, so the submarket changes nothing.
+- **Submarket, 2026 list:** 513 of 553 treated River Valley condos on Valley Line SE would have 6 comparison condos; 1,078 treated houses would have 2,240.
+- **Valley Line SE condos with the house areas:** comparison condos are 5,885 Southeast, 995 North Whitemud, 839 River Valley; only 122 (Southwest) drop out.
+- 4 Valley Line SE comparison houses had no area yet (names without a 2019 polygon).
